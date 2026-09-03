@@ -21,12 +21,16 @@ jobs:
       PROJECT_PATH: RideTalk.xcodeproj
       SCHEME: RideTalk
       CONFIGURATION: Release
-      DERIVED_DATA_PATH: ${{ runner.temp }}/RideTalkDerivedData
-      SOURCE_PACKAGES_PATH: ${{ runner.temp }}/RideTalkSourcePackages
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Configure temporary build paths
+        shell: bash
+        run: |
+          echo "DERIVED_DATA_PATH=$RUNNER_TEMP/RideTalkDerivedData" >> "$GITHUB_ENV"
+          echo "SOURCE_PACKAGES_PATH=$RUNNER_TEMP/RideTalkSourcePackages" >> "$GITHUB_ENV"
 
       - name: Verify Xcode, project, target, and shared scheme
         shell: bash
