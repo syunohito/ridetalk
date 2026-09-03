@@ -1,0 +1,120 @@
+name: Build unsigned IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: RideTalk Release for iPhone
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    env:
+      PROJECT_PATH: RideTalk.xcodeproj
+      SCHEME: RideTalk
+      CONFIGURATION: Release
+      DERIVED_DATA_PATH: ${{ runner.temp }}/RideTalkDerivedData
+      SOURCE_PACKAGES_PATH: ${{ runner.temp }}/RideTalkSourcePackages
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode, project, target, and shared scheme
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          xcodebuild -version
+          if ! xcodebuild -version | head -n 1 | grep -Eq '^Xcode 26([. ]|$)'; then
+            echo "RideTalk requires Xcode 26, but this runner selected:" >&2
+            xcodebuild -version >&2
+            exit 1
+          fi
+
+          test -d "$PROJECT_PATH"
+          test -f "$PROJECT_PATH/xcshareddata/xcschemes/$SCHEME.xcscheme"
+          xcodebuild -list -project "$PROJECT_PATH"
+
+      - name: Resolve Swift packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH"
+
+      - name: Build unsigned Release app for iphoneos
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild clean build \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            VALIDATE_PRODUCT=NO
+
+      - name: Package app as unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          products_directory="$DERIVED_DATA_PATH/Build/Products/$CONFIGURATION-iphoneos"
+          app_path="$products_directory/$SCHEME.app"
+          if [[ ! -d "$app_path" ]]; then
+            echo "Expected app was not found at $app_path" >&2
+            find "$DERIVED_DATA_PATH/Build/Products" -maxdepth 3 -name '*.app' -print >&2 || true
+            exit 1
+          fi
+
+          executable_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Info.plist")"
+          test -f "$app_path/$executable_name"
+          file "$app_path/$executable_name"
+
+          staging_directory="${RUNNER_TEMP:?}/RideTalkIPA"
+          output_directory="$GITHUB_WORKSPACE/artifacts"
+          ipa_path="$output_directory/RideTalk-unsigned-${GITHUB_RUN_NUMBER}.ipa"
+
+          if [[ "$staging_directory" != "$RUNNER_TEMP/"* ]]; then
+            echo "Refusing to clean unexpected staging path: $staging_directory" >&2
+            exit 1
+          fi
+          rm -rf "$staging_directory"
+          mkdir -p "$staging_directory/Payload" "$output_directory"
+          cp -R "$app_path" "$staging_directory/Payload/"
+
+          (
+            cd "$staging_directory"
+            /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload "$ipa_path"
+          )
+
+          test -s "$ipa_path"
+          /usr/bin/unzip -t "$ipa_path"
+          echo "ipa_path=$ipa_path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RideTalk-unsigned-ipa-${{ github.run_number }}
+          path: ${{ steps.package.outputs.ipa_path }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

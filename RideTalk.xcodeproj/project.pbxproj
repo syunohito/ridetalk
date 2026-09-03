@@ -1,0 +1,222 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000001 /* RideTalkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* RideTalkApp.swift */; };
+		100000000000000000000002 /* RideAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* RideAppModel.swift */; };
+		100000000000000000000003 /* RideModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* RideModels.swift */; };
+		100000000000000000000004 /* MeshRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* MeshRouter.swift */; };
+		100000000000000000000005 /* WiFiAwareServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000005 /* WiFiAwareServices.swift */; };
+		100000000000000000000006 /* WiFiAwareMeshTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* WiFiAwareMeshTransport.swift */; };
+		100000000000000000000007 /* RideAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* RideAudioEngine.swift */; };
+		100000000000000000000008 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* RootView.swift */; };
+		100000000000000000000009 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* PairingView.swift */; };
+		10000000000000000000000A /* RideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000A /* RideView.swift */; };
+		10000000000000000000000B /* MeshRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000B /* MeshRouterTests.swift */; };
+		10000000000000000000000C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* Assets.xcassets */; };
+		10000000000000000000000D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* PrivacyInfo.xcprivacy */; };
+		10000000000000000000000E /* RideGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* RideGroup.swift */; };
+		10000000000000000000000F /* GroupManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* GroupManagementView.swift */; };
+		100000000000000000000010 /* QRCodeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* QRCodeViews.swift */; };
+		100000000000000000000011 /* OpusVoiceCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* OpusVoiceCodec.swift */; };
+		100000000000000000000012 /* OpusBridge.c in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* OpusBridge.c */; };
+		100000000000000000000013 /* opus in Frameworks */ = {isa = PBXBuildFile; productRef = E00000000000000000000001 /* opus */; };
+		100000000000000000000014 /* ogg in Frameworks */ = {isa = PBXBuildFile; productRef = E00000000000000000000002 /* ogg */; };
+		100000000000000000000015 /* ThirdPartyLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* ThirdPartyLicenses.txt */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		300000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 400000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 500000000000000000000001;
+			remoteInfo = RideTalk;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		200000000000000000000001 /* RideTalkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideTalkApp.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* RideAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAppModel.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* RideModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideModels.swift; sourceTree = "<group>"; };
+		200000000000000000000004 /* MeshRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshRouter.swift; sourceTree = "<group>"; };
+		200000000000000000000005 /* WiFiAwareServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiAwareServices.swift; sourceTree = "<group>"; };
+		200000000000000000000006 /* WiFiAwareMeshTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiAwareMeshTransport.swift; sourceTree = "<group>"; };
+		200000000000000000000007 /* RideAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAudioEngine.swift; sourceTree = "<group>"; };
+		200000000000000000000008 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		200000000000000000000009 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		20000000000000000000000A /* RideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideView.swift; sourceTree = "<group>"; };
+		20000000000000000000000B /* MeshRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshRouterTests.swift; sourceTree = "<group>"; };
+		20000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		20000000000000000000000D /* RideTalk.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RideTalk.entitlements; sourceTree = "<group>"; };
+		20000000000000000000000E /* RideTalk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RideTalk.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		20000000000000000000000F /* RideTalkTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RideTalkTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		200000000000000000000011 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		200000000000000000000012 /* RideGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideGroup.swift; sourceTree = "<group>"; };
+		200000000000000000000013 /* GroupManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupManagementView.swift; sourceTree = "<group>"; };
+		200000000000000000000014 /* QRCodeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeViews.swift; sourceTree = "<group>"; };
+		200000000000000000000015 /* OpusVoiceCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpusVoiceCodec.swift; sourceTree = "<group>"; };
+		200000000000000000000016 /* OpusBridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = OpusBridge.c; sourceTree = "<group>"; };
+		200000000000000000000017 /* OpusBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OpusBridge.h; sourceTree = "<group>"; };
+		200000000000000000000018 /* RideTalk-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "RideTalk-Bridging-Header.h"; sourceTree = "<group>"; };
+		200000000000000000000019 /* ThirdPartyLicenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyLicenses.txt; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		600000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000013 /* opus in Frameworks */, 100000000000000000000014 /* ogg in Frameworks */,); runOnlyForDeploymentPostprocessing = 0; };
+		600000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		700000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				700000000000000000000002 /* RideTalk */,
+				700000000000000000000008 /* RideTalkTests */,
+				700000000000000000000009 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		700000000000000000000002 /* RideTalk */ = {
+			isa = PBXGroup;
+			children = (
+				700000000000000000000003 /* App */,
+				700000000000000000000004 /* Core */,
+				700000000000000000000005 /* Networking */,
+				700000000000000000000006 /* Audio */,
+				700000000000000000000007 /* UI */,
+				70000000000000000000000A /* Resources */,
+			);
+			path = RideTalk;
+			sourceTree = "<group>";
+		};
+		700000000000000000000003 /* App */ = {isa = PBXGroup; children = (200000000000000000000001, 200000000000000000000002,); path = App; sourceTree = "<group>"; };
+		700000000000000000000004 /* Core */ = {isa = PBXGroup; children = (200000000000000000000003, 200000000000000000000004, 200000000000000000000012,); path = Core; sourceTree = "<group>"; };
+		700000000000000000000005 /* Networking */ = {isa = PBXGroup; children = (200000000000000000000005, 200000000000000000000006,); path = Networking; sourceTree = "<group>"; };
+		700000000000000000000006 /* Audio */ = {isa = PBXGroup; children = (200000000000000000000007, 200000000000000000000015, 200000000000000000000016, 200000000000000000000017, 200000000000000000000018,); path = Audio; sourceTree = "<group>"; };
+		700000000000000000000007 /* UI */ = {isa = PBXGroup; children = (200000000000000000000008, 200000000000000000000009, 20000000000000000000000A, 200000000000000000000013, 200000000000000000000014,); path = UI; sourceTree = "<group>"; };
+		700000000000000000000008 /* RideTalkTests */ = {isa = PBXGroup; children = (20000000000000000000000B,); path = RideTalkTests; sourceTree = "<group>"; };
+		700000000000000000000009 /* Products */ = {isa = PBXGroup; children = (20000000000000000000000E, 20000000000000000000000F,); name = Products; sourceTree = "<group>"; };
+		70000000000000000000000A /* Resources */ = {isa = PBXGroup; children = (20000000000000000000000C, 20000000000000000000000D, 200000000000000000000010, 200000000000000000000011, 200000000000000000000019,); path = Resources; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		500000000000000000000001 /* RideTalk */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000001 /* Build configuration list for PBXNativeTarget RideTalk */;
+			buildPhases = (800000000000000000000001, 600000000000000000000001, 900000000000000000000001,);
+			buildRules = ();
+			dependencies = ();
+			name = RideTalk;
+			packageProductDependencies = (E00000000000000000000001 /* opus */, E00000000000000000000002 /* ogg */,);
+			productName = RideTalk;
+			productReference = 20000000000000000000000E /* RideTalk.app */;
+			productType = "com.apple.product-type.application";
+		};
+		500000000000000000000002 /* RideTalkTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000000000000000000002 /* Build configuration list for PBXNativeTarget RideTalkTests */;
+			buildPhases = (800000000000000000000002, 600000000000000000000002, 900000000000000000000002,);
+			buildRules = ();
+			dependencies = (A00000000000000000000001 /* PBXTargetDependency */,);
+			name = RideTalkTests;
+			productName = RideTalkTests;
+			productReference = 20000000000000000000000F /* RideTalkTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		400000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					500000000000000000000001 = {CreatedOnToolsVersion = 26.0; ProvisioningStyle = Automatic; };
+					500000000000000000000002 = {CreatedOnToolsVersion = 26.0; TestTargetID = 500000000000000000000001; };
+				};
+			};
+			buildConfigurationList = B00000000000000000000003 /* Build configuration list for PBXProject RideTalk */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (ja, en, Base,);
+			mainGroup = 700000000000000000000001;
+			packageReferences = (D00000000000000000000001 /* XCRemoteSwiftPackageReference "opus-binary-xcframework" */, D00000000000000000000002 /* XCRemoteSwiftPackageReference "ogg-binary-xcframework" */,);
+			productRefGroup = 700000000000000000000009 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (500000000000000000000001 /* RideTalk */, 500000000000000000000002 /* RideTalkTests */,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		900000000000000000000001 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (10000000000000000000000C, 10000000000000000000000D, 100000000000000000000015,); runOnlyForDeploymentPostprocessing = 0; };
+		900000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		800000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000005, 100000000000000000000006, 100000000000000000000007, 100000000000000000000008, 100000000000000000000009, 10000000000000000000000A, 10000000000000000000000E, 10000000000000000000000F, 100000000000000000000010, 100000000000000000000011, 100000000000000000000012,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		800000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (10000000000000000000000B,); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A00000000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 500000000000000000000001 /* RideTalk */; targetProxy = 300000000000000000000001 /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		C00000000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = RideTalk/Resources/RideTalk.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 3; ENABLE_PREVIEWS = YES; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = RideTalk/Resources/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 26.0; MARKETING_VERSION = 0.3.0; PRODUCT_BUNDLE_IDENTIFIER = com.example.RideTalk; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_OBJC_BRIDGING_HEADER = "RideTalk/Audio/RideTalk-Bridging-Header.h"; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; }; name = Debug; };
+		C00000000000000000000002 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = RideTalk/Resources/RideTalk.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 3; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = RideTalk/Resources/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 26.0; MARKETING_VERSION = 0.3.0; PRODUCT_BUNDLE_IDENTIFIER = com.example.RideTalk; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_OBJC_BRIDGING_HEADER = "RideTalk/Audio/RideTalk-Bridging-Header.h"; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; VALIDATE_PRODUCT = YES; }; name = Release; };
+		C00000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 26.0; PRODUCT_BUNDLE_IDENTIFIER = com.example.RideTalkTests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RideTalk.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RideTalk"; }; name = Debug; };
+		C00000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 26.0; PRODUCT_BUNDLE_IDENTIFIER = com.example.RideTalkTests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RideTalk.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RideTalk"; }; name = Release; };
+		C00000000000000000000005 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_CXX_LANGUAGE_STANDARD = "gnu++20"; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CLANG_WARN_BOOL_CONVERSION = YES; CLANG_WARN_CONSTANT_CONVERSION = YES; CLANG_WARN_DOCUMENTATION_COMMENTS = YES; CLANG_WARN_EMPTY_BODY = YES; CLANG_WARN_ENUM_CONVERSION = YES; CLANG_WARN_INFINITE_RECURSION = YES; CLANG_WARN_INT_CONVERSION = YES; CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES; CLANG_WARN_RANGE_LOOP_ANALYSIS = YES; CLANG_WARN_STRICT_PROTOTYPES = YES; CLANG_WARN_SUSPICIOUS_MOVE = YES; CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_STRICT_OBJC_MSGSEND = YES; ENABLE_TESTABILITY = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_NO_COMMON_BLOCKS = YES; GCC_OPTIMIZATION_LEVEL = 0; GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)",); GCC_WARN_64_TO_32_BIT_CONVERSION = YES; GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR; GCC_WARN_UNDECLARED_SELECTOR = YES; GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE; GCC_WARN_UNUSED_FUNCTION = YES; GCC_WARN_UNUSED_VARIABLE = YES; MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE; ONLY_ACTIVE_ARCH = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		C00000000000000000000006 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_CXX_LANGUAGE_STANDARD = "gnu++20"; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CLANG_WARN_BOOL_CONVERSION = YES; CLANG_WARN_CONSTANT_CONVERSION = YES; CLANG_WARN_DOCUMENTATION_COMMENTS = YES; CLANG_WARN_EMPTY_BODY = YES; CLANG_WARN_ENUM_CONVERSION = YES; CLANG_WARN_INFINITE_RECURSION = YES; CLANG_WARN_INT_CONVERSION = YES; CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES; CLANG_WARN_RANGE_LOOP_ANALYSIS = YES; CLANG_WARN_STRICT_PROTOTYPES = YES; CLANG_WARN_SUSPICIOUS_MOVE = YES; CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_NS_ASSERTIONS = NO; ENABLE_STRICT_OBJC_MSGSEND = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_NO_COMMON_BLOCKS = YES; GCC_WARN_64_TO_32_BIT_CONVERSION = YES; GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR; GCC_WARN_UNDECLARED_SELECTOR = YES; GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE; GCC_WARN_UNUSED_FUNCTION = YES; GCC_WARN_UNUSED_VARIABLE = YES; MTL_ENABLE_DEBUG_INFO = NO; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B00000000000000000000001 /* Build configuration list for PBXNativeTarget RideTalk */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000001, C00000000000000000000002,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		B00000000000000000000002 /* Build configuration list for PBXNativeTarget RideTalkTests */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000003, C00000000000000000000004,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		B00000000000000000000003 /* Build configuration list for PBXProject RideTalk */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000005, C00000000000000000000006,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D00000000000000000000001 /* XCRemoteSwiftPackageReference "opus-binary-xcframework" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sbooth/opus-binary-xcframework";
+			requirement = {kind = exactVersion; version = 0.3.0;};
+		};
+		D00000000000000000000002 /* XCRemoteSwiftPackageReference "ogg-binary-xcframework" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sbooth/ogg-binary-xcframework";
+			requirement = {kind = exactVersion; version = 0.1.3;};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		E00000000000000000000001 /* opus */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D00000000000000000000001 /* XCRemoteSwiftPackageReference "opus-binary-xcframework" */;
+			productName = opus;
+		};
+		E00000000000000000000002 /* ogg */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D00000000000000000000002 /* XCRemoteSwiftPackageReference "ogg-binary-xcframework" */;
+			productName = ogg;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 400000000000000000000001 /* Project object */;
+}
