@@ -94,7 +94,9 @@ final class RideAudioEngine implements Closeable {
                 level = 0;
             }
             byte[] encoded = encoder.encode(frame);
-            if (encoded != null && encoded.length > 0) listener.onFrame(encoded, level);
+            // Opus DTX packets are one or two bytes. They carry no useful speech and
+            // should not wake the radio or the UI fifty times per second.
+            if (encoded != null && encoded.length > 2) listener.onFrame(encoded, level);
         }
     }
 

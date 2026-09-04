@@ -154,7 +154,7 @@ actor WiFiAwareMeshTransport {
         handshakeTask = nil
         let isNew = lastSeen[peerID] == nil
         lastSeen[peerID] = Date()
-        if isNew || packet.kind == .hello {
+        if isNew {
             continuation.yield(.peerJoined(packet.hello))
         }
 

@@ -55,6 +55,7 @@ final class RideController implements Closeable {
     private final Map<String, MutablePeer> peers = new ConcurrentHashMap<>();
     private final AtomicLong packetSequence = new AtomicLong();
     private final AtomicLong voiceSequence = new AtomicLong();
+    private final AtomicLong lastPeerNotificationAt = new AtomicLong();
     private volatile Listener listener;
     private volatile UdpRideTransport transport;
     private volatile RideAudioEngine audio;
@@ -181,25 +182,36 @@ final class RideController implements Closeable {
             return;
         }
 
-        MutablePeer peer = peers.computeIfAbsent(packet.senderID, id -> new MutablePeer(id, packet.senderName));
+        MutablePeer existing = peers.get(packet.senderID);
+        boolean isNewPeer = existing == null;
+        MutablePeer peer = isNewPeer
+                ? peers.computeIfAbsent(packet.senderID, id -> new MutablePeer(id, packet.senderName))
+                : existing;
         peer.name = packet.senderName;
         peer.lastSeen = System.currentTimeMillis();
         peer.latencyMilliseconds = Math.max(0, peer.lastSeen - packet.sentAtMilliseconds);
 
+        boolean stateChanged = isNewPeer;
         if ("voice".equals(packet.kind) && packet.audio != null && packet.voiceSequence != null) {
             RideAudioEngine activeAudio = audio;
             if (activeAudio != null && !peer.locallyMuted) {
                 activeAudio.play(packet.senderID, packet.voiceSequence, packet.audio);
             }
         } else if ("mute".equals(packet.kind)) {
-            peer.remoteMuted = Boolean.TRUE.equals(packet.muted);
+            boolean nextMuted = Boolean.TRUE.equals(packet.muted);
+            stateChanged = stateChanged || peer.remoteMuted != nextMuted;
+            peer.remoteMuted = nextMuted;
         } else if ("ping".equals(packet.kind)) {
             UdpRideTransport active = transport;
             if (active != null) {
                 active.send(LanPacket.pong(packet, localID, localName, packetSequence.incrementAndGet()));
             }
         }
-        notifyPeers();
+        long now = System.currentTimeMillis();
+        if (stateChanged || now - lastPeerNotificationAt.get() >= 1000) {
+            lastPeerNotificationAt.set(now);
+            notifyPeers();
+        }
     }
 
     void setMasterVolume(float volume) {

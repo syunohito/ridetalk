@@ -42,6 +42,7 @@ final class UdpRideTransport implements Closeable {
     private final Map<SocketAddress, ClientRecord> clients = new ConcurrentHashMap<>();
     private final NsdManager nsdManager;
     private final WifiManager.MulticastLock multicastLock;
+    private final Object sendLock = new Object();
 
     private volatile boolean running;
     private volatile DatagramSocket socket;
@@ -49,6 +50,7 @@ final class UdpRideTransport implements Closeable {
     private volatile NsdManager.DiscoveryListener discoveryListener;
     private volatile NsdManager.RegistrationListener registrationListener;
     private volatile boolean reportedGroupMismatch;
+    private volatile long lastRelayErrorAt;
 
     UdpRideTransport(
             Context context,
@@ -118,7 +120,7 @@ final class UdpRideTransport implements Closeable {
                 DatagramSocket activeSocket = socket;
                 InetSocketAddress target = hostAddress;
                 if (activeSocket != null && target != null) {
-                    activeSocket.send(new DatagramPacket(data, data.length, target));
+                    sendDatagram(activeSocket, data, data.length, target);
                 }
             }
         } catch (Exception error) {
@@ -190,7 +192,7 @@ final class UdpRideTransport implements Closeable {
             byte[] data = packet.encode();
             DatagramSocket activeSocket = socket;
             if (activeSocket != null) {
-                activeSocket.send(new DatagramPacket(data, data.length, address));
+                sendDatagram(activeSocket, data, data.length, address);
             }
         } catch (Exception error) {
             if (running) listener.onError("参加端末への応答に失敗しました", error);
@@ -207,11 +209,31 @@ final class UdpRideTransport implements Closeable {
         for (SocketAddress address : new ArrayList<>(clients.keySet())) {
             if (address.equals(excluded)) continue;
             try {
-                activeSocket.send(new DatagramPacket(data, length, address));
+                sendDatagram(activeSocket, data, length, address);
             } catch (Exception error) {
-                if (running) listener.onError("音声中継に失敗しました", error);
+                if (running) reportRelayError(error);
             }
         }
+    }
+
+    private void sendDatagram(
+            DatagramSocket activeSocket,
+            byte[] data,
+            int length,
+            SocketAddress address
+    ) throws Exception {
+        synchronized (sendLock) {
+            activeSocket.send(new DatagramPacket(data, length, address));
+        }
+    }
+
+    private void reportRelayError(Exception error) {
+        long now = System.currentTimeMillis();
+        if (now - lastRelayErrorAt < 2000) return;
+        lastRelayErrorAt = now;
+        String detail = error.getMessage();
+        if (detail == null || detail.isEmpty()) detail = error.getClass().getSimpleName();
+        listener.onError("音声中継に失敗しました（" + detail + "）", null);
     }
 
     private void pruneClients() {
