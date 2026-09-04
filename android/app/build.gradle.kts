@@ -11,8 +11,8 @@ android {
         applicationId = "com.ridetalk.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.4.2"
+        versionCode = 4
+        versionName = "0.4.3"
 
         externalNativeBuild {
             cmake {

@@ -32,7 +32,7 @@ final class RideAudioEngine: @unchecked Sendable {
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.allowBluetoothHFP]
+            options: [.allowBluetoothHFP, .defaultToSpeaker]
         )
         try session.setPreferredSampleRate(EncodedVoiceFrame.sampleRate)
         try session.setPreferredIOBufferDuration(

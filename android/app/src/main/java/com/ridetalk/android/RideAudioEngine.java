@@ -133,6 +133,7 @@ final class RideAudioEngine implements Closeable {
         if (Build.VERSION.SDK_INT < 31) return;
         try {
             AudioDeviceInfo fallback = null;
+            AudioDeviceInfo speaker = null;
             for (AudioDeviceInfo device : audioManager.getAvailableCommunicationDevices()) {
                 if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                         || device.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) {
@@ -142,9 +143,12 @@ final class RideAudioEngine implements Closeable {
                 if (device.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET
                         || device.getType() == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
                     fallback = device;
+                } else if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                    speaker = device;
                 }
             }
             if (fallback != null) audioManager.setCommunicationDevice(fallback);
+            else if (speaker != null) audioManager.setCommunicationDevice(speaker);
         } catch (SecurityException ignored) {}
     }
 
