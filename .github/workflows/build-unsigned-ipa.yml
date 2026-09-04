@@ -75,6 +75,31 @@ jobs:
             DEVELOPMENT_TEAM="" \
             VALIDATE_PRODUCT=NO
 
+      - name: Preserve entitlements for SideStore resigning
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          app_path="$DERIVED_DATA_PATH/Build/Products/$CONFIGURATION-iphoneos/$SCHEME.app"
+          entitlements_path="$GITHUB_WORKSPACE/RideTalk/Resources/RideTalk.entitlements"
+          test -d "$app_path"
+          test -f "$entitlements_path"
+
+          if [[ -d "$app_path/Frameworks" ]]; then
+            while IFS= read -r -d '' framework; do
+              /usr/bin/codesign --force --sign - --timestamp=none "$framework"
+            done < <(find "$app_path/Frameworks" -type d -name '*.framework' -print0)
+          fi
+
+          /usr/bin/codesign \
+            --force \
+            --sign - \
+            --timestamp=none \
+            --entitlements "$entitlements_path" \
+            "$app_path"
+          /usr/bin/codesign --verify --deep --strict "$app_path"
+          /usr/bin/codesign --display --entitlements :- "$app_path"
+
       - name: Package app as unsigned IPA
         id: package
         shell: bash
