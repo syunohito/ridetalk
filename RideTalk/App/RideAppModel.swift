@@ -50,18 +50,20 @@ final class RideAppModel: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
+        let loadedGroups: [RideGroup]
         if let data = defaults.data(forKey: Self.groupsKey),
            let savedGroups = try? JSONDecoder().decode([RideGroup].self, from: data) {
-            groups = savedGroups
+            loadedGroups = savedGroups
         } else {
-            groups = []
+            loadedGroups = []
         }
+        groups = loadedGroups
         let savedGroupCode = defaults.string(forKey: Self.selectedGroupCodeKey)
         if let savedGroupCode,
-           groups.contains(where: { $0.joinCode == savedGroupCode }) {
+           loadedGroups.contains(where: { $0.joinCode == savedGroupCode }) {
             selectedGroupCode = savedGroupCode
         } else {
-            selectedGroupCode = groups.first?.joinCode
+            selectedGroupCode = loadedGroups.first?.joinCode
         }
         if defaults.object(forKey: Self.outputVolumeKey) == nil {
             outputVolume = 1
@@ -520,8 +522,9 @@ final class RideAppModel: ObservableObject {
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] notification in
+            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             Task { @MainActor [weak self] in
-                self?.handleAudioRouteChange(notification)
+                self?.handleAudioRouteChange(rawReason: rawReason)
             }
         }
 
@@ -530,16 +533,18 @@ final class RideAppModel: ObservableObject {
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] notification in
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor [weak self] in
-                self?.handleAudioInterruption(notification)
+                self?.handleAudioInterruption(rawType: rawType, rawOptions: rawOptions)
             }
         }
     }
 
-    private func handleAudioRouteChange(_ notification: Notification) {
+    private func handleAudioRouteChange(rawReason: UInt?) {
         refreshAudioRoute()
         guard isActive,
-              let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let rawReason,
               let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
 
         switch reason {
@@ -559,9 +564,9 @@ final class RideAppModel: ObservableObject {
         }
     }
 
-    private func handleAudioInterruption(_ notification: Notification) {
+    private func handleAudioInterruption(rawType: UInt?, rawOptions: UInt) {
         guard isActive,
-              let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let rawType,
               let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
 
         switch type {
@@ -571,7 +576,6 @@ final class RideAppModel: ObservableObject {
             appendLog(statusText)
 
         case .ended:
-            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
             guard options.contains(.shouldResume) else {
                 statusText = "音声を再開できません。停止して再接続してください"

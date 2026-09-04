@@ -273,9 +273,9 @@ private struct PeerCard: View {
     private var signalIcon: String {
         guard let signal = peer.signalStrength else { return "link" }
         switch signal {
-        case 0.7...: "wifi"
-        case 0.4...: "wifi.exclamationmark"
-        default: "exclamationmark.triangle.fill"
+        case 0.7...: return "wifi"
+        case 0.4...: return "wifi.exclamationmark"
+        default: return "exclamationmark.triangle.fill"
         }
     }
 }
