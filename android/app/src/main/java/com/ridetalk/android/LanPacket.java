@@ -1,11 +1,10 @@
 package com.ridetalk.android;
 
-import android.util.Base64;
-
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.UUID;
 
 final class LanPacket {
@@ -104,7 +103,7 @@ final class LanPacket {
         json.put("sentAtMilliseconds", sentAtMilliseconds);
         json.put("voiceSequence", voiceSequence == null ? JSONObject.NULL : voiceSequence);
         json.put("level", level == null ? JSONObject.NULL : level);
-        json.put("audio", audio == null ? JSONObject.NULL : Base64.encodeToString(audio, Base64.NO_WRAP));
+        json.put("audio", audio == null ? JSONObject.NULL : Base64.getEncoder().encodeToString(audio));
         json.put("muted", muted == null ? JSONObject.NULL : muted);
         json.put("pingTimestamp", pingTimestamp == null ? JSONObject.NULL : pingTimestamp);
         return json.toString().getBytes(StandardCharsets.UTF_8);
@@ -125,7 +124,7 @@ final class LanPacket {
                 json.optLong("sentAtMilliseconds", System.currentTimeMillis()),
                 json.isNull("voiceSequence") ? null : json.getLong("voiceSequence"),
                 json.isNull("level") ? null : (float) json.getDouble("level"),
-                audioText == null ? null : Base64.decode(audioText, Base64.DEFAULT),
+                audioText == null ? null : Base64.getDecoder().decode(audioText),
                 json.isNull("muted") ? null : json.getBoolean("muted"),
                 json.isNull("pingTimestamp") ? null : json.getLong("pingTimestamp")
         );

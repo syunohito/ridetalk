@@ -11,8 +11,9 @@ android {
         applicationId = "com.ridetalk.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.4"
+        versionCode = 6
+        versionName = "0.4.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
             cmake {
@@ -42,4 +43,8 @@ android {
 
 dependencies {
     implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

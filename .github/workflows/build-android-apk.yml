@@ -18,7 +18,7 @@ jobs:
   build:
     name: RideTalk Android 16 debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
 
     steps:
       - name: Check out source
@@ -60,7 +60,16 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Test bidirectional UDP relay on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: cd android && ./gradlew :app:connectedDebugAndroidTest --stacktrace
 
       - name: Verify APK
         shell: bash

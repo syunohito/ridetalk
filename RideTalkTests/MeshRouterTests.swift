@@ -3,6 +3,32 @@ import XCTest
 @testable import RideTalk
 
 final class MeshRouterTests: XCTestCase {
+    func testAndroidHelloPacketDecodesOnIOS() throws {
+        let json = #"{"version":1,"kind":"hello","packetID":"11111111-1111-1111-1111-111111111111","groupCode":"123456","groupName":"山道チーム","senderID":"22222222-2222-2222-2222-222222222222","senderName":"Android","sequence":0,"sentAtMilliseconds":1000,"voiceSequence":null,"level":null,"audio":null,"muted":null,"pingTimestamp":null}"#
+
+        let packet = try JSONDecoder().decode(LANWirePacket.self, from: Data(json.utf8))
+
+        XCTAssertEqual(packet.version, LANWirePacket.protocolVersion)
+        XCTAssertEqual(packet.kind.rawValue, "hello")
+        XCTAssertEqual(packet.groupCode, "123456")
+        XCTAssertEqual(packet.senderName, "Android")
+        XCTAssertNil(packet.envelope)
+    }
+
+    func testAndroidVoicePacketKeepsOpusBytesOnIOS() throws {
+        let json = #"{"version":1,"kind":"voice","packetID":"33333333-3333-3333-3333-333333333333","groupCode":"654321","groupName":"混在グループ","senderID":"44444444-4444-4444-4444-444444444444","senderName":"Android","sequence":7,"sentAtMilliseconds":2000,"voiceSequence":9,"level":0.42,"audio":"AQIDBP8=","muted":null,"pingTimestamp":null}"#
+
+        let packet = try JSONDecoder().decode(LANWirePacket.self, from: Data(json.utf8))
+        let envelope = try XCTUnwrap(packet.envelope)
+
+        guard case .voice(let frame) = envelope.payload else {
+            return XCTFail("Android voice packet was not decoded as voice")
+        }
+        XCTAssertEqual(frame.voiceSequence, 9)
+        XCTAssertEqual(frame.payload, Data([1, 2, 3, 4, 255]))
+        XCTAssertEqual(frame.level, 0.42, accuracy: 0.001)
+    }
+
     func testOpusRoundTripKeepsTwentyMillisecondFrame() throws {
         let encoder = try OpusVoiceEncoder()
         let decoder = try OpusVoiceDecoder()

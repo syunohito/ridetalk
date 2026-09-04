@@ -62,6 +62,30 @@ jobs:
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH"
 
+      - name: Test iOS and Android wire compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          simulator_id="$(
+            xcrun simctl list devices available |
+              sed -nE '/iPhone/{s/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p; q;}'
+          )"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iPhone simulator was found" >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+
+          xcodebuild test \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH" \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Build unsigned Release app for iphoneos
         shell: bash
         run: |
