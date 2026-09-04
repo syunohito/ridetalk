@@ -1,364 +1,228 @@
 import Foundation
 import Network
 import OSLog
-import WiFiAware
 
-typealias RideWireProtocol = Coder<RideWireMessage, RideWireMessage, NetworkJSONCoder>
-typealias RideWireConnection = NetworkConnection<RideWireProtocol>
-
-@available(iOS 26.0, *)
+/// Connects an iPhone to the Android local-only-hotspot host.
+/// The historical type name is kept to avoid changing unrelated app code.
 actor WiFiAwareMeshTransport {
-    private enum Direction: Sendable {
-        case incoming
-        case outgoing
-    }
-
-    private struct ConnectionRecord: Sendable {
-        let connection: RideWireConnection
-        let direction: Direction
-        let endpointKey: String?
-        var peerID: RidePeerID?
-    }
-
     nonisolated let events: AsyncStream<TransportEvent>
 
     private let localHello: PeerHello
+    private let configuredHost: String?
     private let continuation: AsyncStream<TransportEvent>.Continuation
-    private let logger = Logger(subsystem: "RideTalk", category: "WiFiAware")
+    private let logger = Logger(subsystem: "RideTalk", category: "LAN")
+    private let queue = DispatchQueue(label: "RideTalk.LANTransport", qos: .userInteractive)
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
-    private var listenerTask: Task<Void, Never>?
-    private var browserTask: Task<Void, Never>?
-    private var connectionTasks: [String: Task<Void, Never>] = [:]
-    private var records: [String: ConnectionRecord] = [:]
-    private var pendingEndpoints: Set<String> = []
+    private var browser: NWBrowser?
+    private var connection: NWConnection?
+    private var heartbeatTask: Task<Void, Never>?
+    private var cleanupTask: Task<Void, Never>?
+    private var lastSeen: [RidePeerID: Date] = [:]
+    private var isStopping = false
 
-    init(localHello: PeerHello) {
+    init(localHello: PeerHello, host: String? = nil) {
         self.localHello = localHello
+        let normalizedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines)
+        configuredHost = normalizedHost?.isEmpty == false ? normalizedHost : nil
         let pair = AsyncStream.makeStream(
             of: TransportEvent.self,
             bufferingPolicy: .bufferingNewest(256)
         )
-        self.events = pair.stream
-        self.continuation = pair.continuation
+        events = pair.stream
+        continuation = pair.continuation
     }
 
-    static var isSupported: Bool {
-        WACapabilities.supportedFeatures.contains(.wifiAware)
-    }
-
-    static var maximumDirectParticipantCount: Int {
-        WACapabilities.maximumConnectableDevices + 1
-    }
-
-    private static var allowedRemotePeerCount: Int {
-        min(RideLimits.maximumRemotePeerCount, WACapabilities.maximumConnectableDevices)
-    }
+    static var isSupported: Bool { true }
+    static var maximumDirectParticipantCount: Int { RideLimits.maximumParticipantCount }
 
     func start() throws {
-        guard Self.isSupported else {
-            throw TransportError.wifiAwareUnavailable
-        }
-        guard listenerTask == nil, browserTask == nil else { return }
+        guard connection == nil, browser == nil else { return }
+        isStopping = false
+        continuation.yield(.status("Android親機を探索しています"))
 
-        continuation.yield(.status("Wi-Fi Awareを開始しています"))
-        listenerTask = Task { [weak self] in
-            await self?.runListener()
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.sendHello()
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
-        browserTask = Task { [weak self] in
-            await self?.runBrowser()
+        cleanupTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await self?.removeExpiredPeers()
+            }
+        }
+
+        if let configuredHost {
+            connect(
+                to: .hostPort(
+                    host: NWEndpoint.Host(configuredHost),
+                    port: NWEndpoint.Port(rawValue: LANWirePacket.port)!
+                )
+            )
+        } else {
+            startBrowser()
         }
     }
 
     func stop() {
-        listenerTask?.cancel()
-        browserTask?.cancel()
-        connectionTasks.values.forEach { $0.cancel() }
-        listenerTask = nil
-        browserTask = nil
-        connectionTasks.removeAll()
-        records.removeAll()
-        pendingEndpoints.removeAll()
-        continuation.yield(.status("Wi-Fi Awareを停止しました"))
+        isStopping = true
+        heartbeatTask?.cancel()
+        cleanupTask?.cancel()
+        heartbeatTask = nil
+        cleanupTask = nil
+        browser?.cancel()
+        connection?.cancel()
+        browser = nil
+        connection = nil
+        lastSeen.removeAll()
+        continuation.yield(.status("ローカル通話を停止しました"))
     }
 
-    func connectedPeerIDs() -> Set<RidePeerID> {
-        Set(records.values.compactMap(\.peerID))
+    /// The Android host performs fan-out, so iPhone clients don't mesh-forward packets.
+    func connectedPeerIDs() -> Set<RidePeerID> { [] }
+
+    func send(_ envelope: MeshEnvelope, to targets: Set<RidePeerID>? = nil) {
+        if let targets, targets.isEmpty { return }
+        send(LANWirePacket(envelope: envelope, localHello: localHello))
     }
 
-    func send(_ envelope: MeshEnvelope, to targets: Set<RidePeerID>? = nil) async {
-        var sentTo: Set<RidePeerID> = []
-
-        for record in records.values {
-            guard let peerID = record.peerID else { continue }
-            guard record.connection.state == .ready else { continue }
-            guard targets == nil || targets?.contains(peerID) == true else { continue }
-            guard sentTo.insert(peerID).inserted else { continue }
-
-            do {
-                try await record.connection.send(.envelope(envelope))
-            } catch {
-                logger.error("send failed: \(error.localizedDescription, privacy: .public)")
-                continuation.yield(.failed("\(peerID.rawValue.uuidString.prefix(6)))への送信に失敗"))
-            }
-        }
-    }
-
-    private func runListener() async {
-        do {
-            let listener = try NetworkListener(
-                for: .wifiAware(.connecting(to: .rideTalkAudio, from: .allPairedDevices)),
-                using: Self.networkParameters
-            )
-            .newConnectionLimit(NWListener.InfiniteConnectionLimit)
-            .onStateUpdate { [weak self] _, state in
-                Task { await self?.reportListenerState(state) }
-            }
-
-            try await listener.run { [weak self] connection in
-                guard let self else { return }
-                try await self.consume(connection, direction: .incoming, endpointKey: nil)
-            }
-        } catch is CancellationError {
-            // Normal shutdown.
-        } catch {
-            logger.error("listener failed: \(error.localizedDescription, privacy: .public)")
-            continuation.yield(.failed("受信待機を開始できません: \(error.localizedDescription)"))
-        }
-    }
-
-    private func runBrowser() async {
-        do {
-            let browser = NetworkBrowser(
-                for: .wifiAware(.connecting(to: .allPairedDevices, from: .rideTalkAudio))
-            )
-            .onStateUpdate { [weak self] _, state in
-                Task { await self?.reportBrowserState(state) }
-            }
-
-            try await browser.run { [weak self] endpoints in
-                await self?.connectToNewEndpoints(endpoints)
-            }
-        } catch is CancellationError {
-            // Normal shutdown.
-        } catch {
-            logger.error("browser failed: \(error.localizedDescription, privacy: .public)")
-            continuation.yield(.failed("近くの端末を探索できません: \(error.localizedDescription)"))
-        }
-    }
-
-    private func connectToNewEndpoints(_ endpoints: [WAEndpoint]) {
-        for endpoint in endpoints {
-            let endpointKey = String(describing: endpoint)
-            guard pendingEndpoints.insert(endpointKey).inserted else { continue }
-
-            let connection = RideWireConnection(
-                to: endpoint,
-                using: Self.networkParameters
-            )
-            let connectionID = connection.id
-            let task = Task { [weak self] in
-                guard let self else { return }
-                do {
-                    try await self.consume(
-                        connection,
-                        direction: .outgoing,
-                        endpointKey: endpointKey
-                    )
-                } catch is CancellationError {
-                    await self.connectionEnded(connectionID: connectionID)
-                } catch {
-                    await self.connectionFailed(
-                        connectionID: connectionID,
-                        error: error
-                    )
-                }
-            }
-            connectionTasks[connectionID] = task
-        }
-    }
-
-    private func consume(
-        _ connection: RideWireConnection,
-        direction: Direction,
-        endpointKey: String?
-    ) async throws {
-        let connectionID = connection.id
-        records[connectionID] = ConnectionRecord(
-            connection: connection,
-            direction: direction,
-            endpointKey: endpointKey,
-            peerID: nil
+    private func startBrowser() {
+        let parameters = NWParameters.udp
+        parameters.includePeerToPeer = true
+        let newBrowser = NWBrowser(
+            for: .bonjour(type: LANWirePacket.serviceType, domain: nil),
+            using: parameters
         )
-
-        connection.onStateUpdate { [weak self] connection, state in
-            Task { await self?.reportConnectionState(connection.id, state: state) }
+        browser = newBrowser
+        newBrowser.stateUpdateHandler = { [weak self] state in
+            Task { await self?.handleBrowserState(state) }
         }
-
-        try await connection.send(.hello(localHello))
-
-        let metricsTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { break }
-                await self?.sampleMetrics(for: connection, connectionID: connectionID)
-            }
+        newBrowser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let endpoint = results.first?.endpoint else { return }
+            Task { await self?.connect(to: endpoint) }
         }
-        defer { metricsTask.cancel() }
-
-        for try await (message, _) in connection.messages {
-            try Task.checkCancellation()
-            try handle(message, connectionID: connectionID)
-        }
-
-        connectionEnded(connectionID: connectionID)
+        newBrowser.start(queue: queue)
     }
 
-    private func handle(_ message: RideWireMessage, connectionID: String) throws {
-        switch message {
-        case .hello(let hello):
-            guard hello.protocolVersion == MeshEnvelope.protocolVersion else {
-                continuation.yield(.failed("互換性のないRideTalk端末を検出しました"))
-                return
-            }
-            guard hello.peerID != localHello.peerID else { return }
-            guard hello.groupCode == localHello.groupCode else {
-                throw TransportError.differentGroup
-            }
-            guard var record = records[connectionID] else { return }
-            let knownPeers = Set(records.values.compactMap(\.peerID))
-            guard knownPeers.contains(hello.peerID)
-                    || knownPeers.count < Self.allowedRemotePeerCount else {
-                throw TransportError.groupFull
-            }
-            record.peerID = hello.peerID
-            records[connectionID] = record
-            continuation.yield(.peerJoined(hello))
+    private func connect(to endpoint: NWEndpoint) {
+        guard connection == nil, !isStopping else { return }
+        browser?.cancel()
+        browser = nil
 
-        case .envelope(let envelope):
-            guard let peerID = records[connectionID]?.peerID else { return }
-            continuation.yield(.envelope(envelope, from: peerID))
+        let parameters = NWParameters.udp
+        parameters.includePeerToPeer = true
+        parameters.serviceClass = .interactiveVoice
+        let newConnection = NWConnection(to: endpoint, using: parameters)
+        connection = newConnection
+        newConnection.stateUpdateHandler = { [weak self] state in
+            Task { await self?.handleConnectionState(state) }
+        }
+        newConnection.start(queue: queue)
+        receiveNext(on: newConnection)
+    }
+
+    private func receiveNext(on activeConnection: NWConnection) {
+        activeConnection.receiveMessage { [weak self, weak activeConnection] data, _, _, error in
+            guard let activeConnection else { return }
+            Task {
+                await self?.handle(data: data, error: error)
+                await self?.receiveNext(on: activeConnection)
+            }
         }
     }
 
-    private func connectionFailed(connectionID: String, error: Error) {
-        if let transportError = error as? TransportError,
-           case .differentGroup = transportError {
-            connectionEnded(connectionID: connectionID)
+    private func handle(data: Data?, error: NWError?) {
+        if let error {
+            logger.error("receive failed: \(error.localizedDescription, privacy: .public)")
+            continuation.yield(.failed("Android親機との受信に失敗しました"))
             return
         }
-        logger.error("connection failed: \(error.localizedDescription, privacy: .public)")
-        continuation.yield(.failed("端末間リンクが切れました。再接続を待っています"))
-        connectionEnded(connectionID: connectionID)
+        guard let data,
+              let packet = try? decoder.decode(LANWirePacket.self, from: data),
+              packet.version == LANWirePacket.protocolVersion,
+              packet.groupCode == localHello.groupCode,
+              packet.senderID != localHello.peerID.rawValue else { return }
+
+        let peerID = RidePeerID(rawValue: packet.senderID)
+        let isNew = lastSeen[peerID] == nil
+        lastSeen[peerID] = Date()
+        if isNew || packet.kind == .hello {
+            continuation.yield(.peerJoined(packet.hello))
+        }
+
+        if packet.kind == .leaving {
+            lastSeen.removeValue(forKey: peerID)
+            continuation.yield(.peerLeft(peerID))
+            return
+        }
+        if let envelope = packet.envelope {
+            continuation.yield(.envelope(envelope, from: peerID))
+            let now = LANWirePacketNow.milliseconds
+            let latency = now >= packet.sentAtMilliseconds
+                ? Double(now - packet.sentAtMilliseconds)
+                : 0
+            continuation.yield(
+                .linkMetric(peer: peerID, signalStrength: nil, latencyMilliseconds: latency)
+            )
+        }
     }
 
-    private func connectionEnded(connectionID: String) {
-        guard let removed = records.removeValue(forKey: connectionID) else { return }
-        connectionTasks.removeValue(forKey: connectionID)
-        if let endpointKey = removed.endpointKey {
-            pendingEndpoints.remove(endpointKey)
-        }
-        if let peerID = removed.peerID,
-           !records.values.contains(where: { $0.peerID == peerID }) {
+    private func sendHello() {
+        send(LANWirePacket(hello: localHello))
+    }
+
+    private func send(_ packet: LANWirePacket) {
+        guard let connection, connection.state == .ready,
+              let data = try? encoder.encode(packet) else { return }
+        connection.send(content: data, completion: .contentProcessed { _ in })
+    }
+
+    private func removeExpiredPeers() {
+        let cutoff = Date().addingTimeInterval(-7)
+        let expired = lastSeen.filter { $0.value < cutoff }.map(\.key)
+        for peerID in expired {
+            lastSeen.removeValue(forKey: peerID)
             continuation.yield(.peerLeft(peerID))
         }
     }
 
-    private func reportListenerState(_ state: NetworkListener<RideWireProtocol>.State) {
+    private func handleBrowserState(_ state: NWBrowser.State) {
         switch state {
         case .ready:
-            continuation.yield(.status("受信待機中"))
+            continuation.yield(.status("Android親機をBonjourで探索中"))
         case .failed(let error):
-            continuation.yield(.failed("受信待機エラー: \(error.localizedDescription)"))
+            continuation.yield(.failed("親機探索エラー: \(error.localizedDescription)"))
         default:
             break
         }
     }
 
-    private func reportBrowserState(_ state: NetworkBrowser<WASubscriberBrowser>.State) {
+    private func handleConnectionState(_ state: NWConnection.State) {
         switch state {
         case .ready:
-            continuation.yield(.status("ペア済み端末を探索中"))
-        case .failed(let error):
-            continuation.yield(.failed("探索エラー: \(error.localizedDescription)"))
-        default:
-            break
-        }
-    }
-
-    private func reportConnectionState(
-        _ connectionID: String,
-        state: NetworkChannel<RideWireProtocol>.State
-    ) {
-        switch state {
-        case .ready:
-            continuation.yield(.status("端末間リンクを確立しました"))
+            continuation.yield(.status("Android親機へ接続しました"))
+            sendHello()
         case .waiting:
-            continuation.yield(.status("端末への再接続を待っています"))
-        case .failed:
-            connectionEnded(connectionID: connectionID)
+            continuation.yield(.status("Android親機への再接続を待っています"))
+        case .failed(let error):
+            continuation.yield(.failed("親機接続エラー: \(error.localizedDescription)"))
+            connection = nil
+            if configuredHost == nil, !isStopping {
+                startBrowser()
+            }
+        case .cancelled:
+            connection = nil
         default:
             break
         }
-    }
-
-    private func sampleMetrics(
-        for connection: RideWireConnection,
-        connectionID: String
-    ) async {
-        guard let peerID = records[connectionID]?.peerID else { return }
-        do {
-            guard let path = try await connection.currentPath?.wifiAware else { return }
-            let report = path.performance
-            let latency = report.transmitLatency[.interactiveVoice]?.average
-            continuation.yield(
-                .linkMetric(
-                    peer: peerID,
-                    signalStrength: report.signalStrength,
-                    latencyMilliseconds: latency.map(Self.milliseconds)
-                )
-            )
-        } catch {
-            logger.debug("metrics unavailable: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Double {
-        let components = duration.components
-        return Double(components.seconds) * 1_000
-            + Double(components.attoseconds) / 1_000_000_000_000_000
-    }
-
-    private static var networkParameters: NWParametersBuilder<RideWireProtocol> {
-        .parameters {
-            Coder(
-                receiving: RideWireMessage.self,
-                sending: RideWireMessage.self,
-                using: NetworkJSONCoder()
-            ) {
-                UDP()
-            }
-        }
-        .wifiAware { parameters in
-            parameters.performanceMode = .realtime
-        }
-        .serviceClass(.interactiveVoice)
     }
 }
 
-@available(iOS 26.0, *)
-enum TransportError: LocalizedError {
-    case wifiAwareUnavailable
-    case groupFull
-    case differentGroup
-
-    var errorDescription: String? {
-        switch self {
-        case .wifiAwareUnavailable:
-            "この端末ではWi-Fi Awareを利用できません"
-        case .groupFull:
-            "この通話にはすでに6台接続されています"
-        case .differentGroup:
-            "別のRideTalkグループです"
-        }
+private enum LANWirePacketNow {
+    static var milliseconds: UInt64 {
+        UInt64(Date().timeIntervalSince1970 * 1_000)
     }
 }

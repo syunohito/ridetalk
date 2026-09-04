@@ -28,6 +28,12 @@
     <string>近くのライダーとオフライン音声通話するためにマイクを使用します。</string>
     <key>NSCameraUsageDescription</key>
     <string>RideTalkグループの参加QRコードを読み取るためにカメラを使用します。</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Android親機のローカルWi-Fi上で仲間と音声通話するために使用します。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ridetalk._udp</string>
+    </array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
@@ -43,15 +49,5 @@
     <array>
         <string>UIInterfaceOrientationPortrait</string>
     </array>
-    <key>WiFiAwareServices</key>
-    <dict>
-        <key>_ridetalk-audio._udp</key>
-        <dict>
-            <key>Publishable</key>
-            <dict/>
-            <key>Subscribable</key>
-            <dict/>
-        </dict>
-    </dict>
 </dict>
 </plist>

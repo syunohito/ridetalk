@@ -53,7 +53,7 @@ private struct HomeView: View {
             Text("圏外でも、\n仲間の声はつながる。")
                 .font(.system(size: 38, weight: .black, design: .rounded))
                 .tracking(-1.2)
-            Text("基本4人、最大6人。iPhone同士をWi-Fi Awareで直接接続し、モバイル通信やルーターは使いません。")
+            Text("基本4人、最大6人。Android親機のローカルWi-Fiを使い、iPhoneとAndroidが携帯回線なしで通話します。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -65,8 +65,8 @@ private struct HomeView: View {
             ReadinessRow(
                 icon: "antenna.radiowaves.left.and.right",
                 title: "端末間通信",
-                value: model.wifiAwareSupported ? "利用可能" : "非対応",
-                ready: model.wifiAwareSupported
+                value: model.localNetworkSupported ? "利用可能" : "非対応",
+                ready: model.localNetworkSupported
             )
             Divider().overlay(.white.opacity(0.08))
             ReadinessRow(
@@ -177,7 +177,7 @@ private struct HomeView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(RidePrimaryButtonStyle())
-        .disabled(!model.wifiAwareSupported || model.selectedGroup == nil || isStarting)
+        .disabled(!model.localNetworkSupported || model.selectedGroup == nil || isStarting)
     }
 
     private var safetyNote: some View {

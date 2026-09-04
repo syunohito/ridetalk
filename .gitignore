@@ -1,6 +1,11 @@
 DerivedData/
 build/
 artifacts/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/.cxx/
+android/app/src/main/cpp/third_party/opus/
 *.xcuserstate
 xcuserdata/
 .DS_Store

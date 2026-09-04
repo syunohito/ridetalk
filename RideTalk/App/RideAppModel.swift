@@ -2,11 +2,15 @@ import AVFAudio
 import Foundation
 import SwiftUI
 import UIKit
-import WiFiAware
 
 @MainActor
 final class RideAppModel: ObservableObject {
     @Published var displayName: String
+    @Published var lanHostAddress: String {
+        didSet {
+            UserDefaults.standard.set(lanHostAddress, forKey: Self.lanHostAddressKey)
+        }
+    }
     @Published private(set) var state: RideSessionState = .idle
     @Published private(set) var peers: [RidePeer] = []
     @Published private(set) var statusText = "出発前に端末をペアリングしてください"
@@ -34,7 +38,7 @@ final class RideAppModel: ObservableObject {
     }
 
     let localPeerID: RidePeerID
-    let wifiAwareSupported: Bool
+    let localNetworkSupported: Bool
     let deviceDirectParticipantCapacity: Int
 
     private var router: MeshRouter
@@ -47,9 +51,11 @@ final class RideAppModel: ObservableObject {
     private static let selectedGroupCodeKey = "RideTalk.selectedGroupCode"
     private static let outputVolumeKey = "RideTalk.outputVolume"
     private static let peerVolumesKey = "RideTalk.peerVolumes"
+    private static let lanHostAddressKey = "RideTalk.lanHostAddress"
 
     init() {
         let defaults = UserDefaults.standard
+        lanHostAddress = defaults.string(forKey: Self.lanHostAddressKey) ?? ""
         let loadedGroups: [RideGroup]
         if let data = defaults.data(forKey: Self.groupsKey),
            let savedGroups = try? JSONDecoder().decode([RideGroup].self, from: data) {
@@ -90,7 +96,7 @@ final class RideAppModel: ObservableObject {
         }
 
         displayName = defaults.string(forKey: "RideTalk.displayName") ?? "ライダー"
-        wifiAwareSupported = WiFiAwareMeshTransport.isSupported
+        localNetworkSupported = WiFiAwareMeshTransport.isSupported
         deviceDirectParticipantCapacity = WiFiAwareMeshTransport.maximumDirectParticipantCount
         router = MeshRouter(localPeerID: localPeerID)
         audioEngine.setMasterVolume(outputVolume)
@@ -210,8 +216,9 @@ final class RideAppModel: ObservableObject {
     }
 
     func pairingDidChange() {
-        appendLog("端末のペアリング情報が更新されました")
-        statusText = "ペアリング済み端末で通話を開始できます"
+        lanHostAddress = lanHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        appendLog("Android親機の接続情報を更新しました")
+        statusText = "Android親機のWi-Fiへ接続して通話を開始できます"
     }
 
     func startRide() async {
@@ -221,8 +228,8 @@ final class RideAppModel: ObservableObject {
             appendLog(statusText)
             return
         }
-        guard wifiAwareSupported else {
-            state = .failed("Wi-Fi Awareに対応していません")
+        guard localNetworkSupported else {
+            state = .failed("ローカルネットワーク通信を利用できません")
             return
         }
 
@@ -250,7 +257,10 @@ final class RideAppModel: ObservableObject {
                 groupName: selectedGroup.name,
                 groupCode: selectedGroup.joinCode
             )
-            let transport = WiFiAwareMeshTransport(localHello: hello)
+            let transport = WiFiAwareMeshTransport(
+                localHello: hello,
+                host: lanHostAddress
+            )
             self.transport = transport
             eventTask = Task { [weak self] in
                 for await event in transport.events {
@@ -261,7 +271,7 @@ final class RideAppModel: ObservableObject {
             try await transport.start()
 
             state = .riding
-            statusText = "近くのペア済み端末を探索中"
+            statusText = "Android親機を探索中"
             appendLog("オフライン通話を開始しました")
         } catch {
             audioEngine.stop()
