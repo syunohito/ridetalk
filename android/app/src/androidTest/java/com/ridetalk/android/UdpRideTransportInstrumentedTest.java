@@ -1,6 +1,8 @@
 package com.ridetalk.android;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -19,6 +21,25 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class UdpRideTransportInstrumentedTest {
+    @Test public void nativeOpusRoundTripKeepsTwentyMillisecondFrame() {
+        short[] pcm = new short[320];
+        for (int index = 0; index < pcm.length; index++) {
+            double phase = 2.0 * Math.PI * 440.0 * index / 16_000.0;
+            pcm[index] = (short) (Math.sin(phase) * 12_000.0);
+        }
+
+        try (OpusCodec.Encoder encoder = new OpusCodec.Encoder();
+             OpusCodec.Decoder decoder = new OpusCodec.Decoder()) {
+            byte[] packet = encoder.encode(pcm);
+            assertNotNull("Opusエンコード結果がnullです", packet);
+            assertTrue("Opus音声パケットが空です", packet.length > 2);
+
+            short[] decoded = decoder.decode(packet, false);
+            assertNotNull("Opusデコード結果がnullです", decoded);
+            assertEquals("20ms音声のサンプル数が一致しません", pcm.length, decoded.length);
+        }
+    }
+
     @Test public void hostAndClientExchangeVoiceWhenStartedAndSentFromMainThread() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         byte[] hostAudio = new byte[] {10, 11, 12};
