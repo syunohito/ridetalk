@@ -139,7 +139,7 @@ final class RideController implements Closeable {
                         @Override public void onPacket(LanPacket packet) { handlePacket(packet); }
                         @Override public void onStatus(String status) { notifyStatus(status); }
                         @Override public void onError(String message, Throwable error) {
-                            notifyError(error == null ? message : message + ": " + error.getMessage());
+                            notifyError(error == null ? message : message + ": " + describeError(error));
                         }
                     }
             );
@@ -288,6 +288,13 @@ final class RideController implements Closeable {
     private void notifyError(String message) {
         Listener active = listener;
         if (active != null) active.onError(message);
+    }
+
+    private static String describeError(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isEmpty()
+                ? error.getClass().getSimpleName()
+                : error.getClass().getSimpleName() + ": " + message;
     }
 
     private void notifyPeers() {

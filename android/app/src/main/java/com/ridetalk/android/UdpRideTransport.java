@@ -12,11 +12,11 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -38,7 +38,7 @@ final class UdpRideTransport implements Closeable {
     private final String localName;
     private final String configuredHost;
     private final Listener listener;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final Map<SocketAddress, ClientRecord> clients = new ConcurrentHashMap<>();
     private final NsdManager nsdManager;
     private final WifiManager.MulticastLock multicastLock;
@@ -76,44 +76,54 @@ final class UdpRideTransport implements Closeable {
         multicastLock.setReferenceCounted(false);
     }
 
-    void start() throws SocketException {
+    void start() {
         if (running) return;
         running = true;
         multicastLock.acquire();
-        if (hostMode) {
-            DatagramSocket server = new DatagramSocket(null);
-            server.setReuseAddress(true);
-            server.bind(new InetSocketAddress(LanPacket.PORT));
-            socket = server;
-            startReceiveLoop(server);
-            registerService();
-            listener.onStatus("ローカル親機を開始しました");
-        } else {
-            if (!configuredHost.isEmpty()) {
-                try {
+        executeNetwork(() -> {
+            if (!running) return;
+            try {
+                if (hostMode) {
+                    DatagramSocket server = new DatagramSocket(null);
+                    server.setReuseAddress(true);
+                    server.bind(new InetSocketAddress(LanPacket.PORT));
+                    socket = server;
+                    startReceiveLoop(server);
+                    registerService();
+                    listener.onStatus("ローカル親機を開始しました");
+                } else if (!configuredHost.isEmpty()) {
                     connectClient(InetAddress.getByName(configuredHost), LanPacket.PORT);
-                } catch (Exception error) {
-                    listener.onError("入力された親機IPへ接続できません", error);
+                } else {
                     discoverHost();
                 }
-            } else {
-                discoverHost();
+            } catch (Exception error) {
+                if (running) listener.onError("端末間通信を開始できません", error);
             }
-            listener.onStatus(configuredHost.isEmpty()
-                    ? "Android親機を自動探索しています"
-                    : "親機へ接続しています: " + configuredHost);
-        }
+        });
+        if (!hostMode) listener.onStatus(configuredHost.isEmpty()
+                ? "Android親機を自動探索しています"
+                : "親機へ接続しています: " + configuredHost);
         scheduler.scheduleAtFixedRate(this::sendHello, 0, 2, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::pruneClients, 2, 2, TimeUnit.SECONDS);
     }
 
     void send(LanPacket packet) {
+        if (!running) return;
         try {
             byte[] data = packet.encode();
             if (data.length > MAX_DATAGRAM) {
                 listener.onError("音声パケットが大きすぎます", null);
                 return;
             }
+            executeNetwork(() -> sendEncoded(data));
+        } catch (Exception error) {
+            if (running) listener.onError("送信に失敗しました", error);
+        }
+    }
+
+    private void sendEncoded(byte[] data) {
+        if (!running) return;
+        try {
             if (hostMode) {
                 broadcast(data, null);
             } else {
@@ -292,7 +302,7 @@ final class UdpRideTransport implements Closeable {
                         listener.onError("親機アドレスを取得できません: " + code, null);
                     }
                     @Override public void onServiceResolved(NsdServiceInfo resolved) {
-                        connectClient(resolved.getHost(), resolved.getPort());
+                        executeNetwork(() -> connectClient(resolved.getHost(), resolved.getPort()));
                     }
                 });
             }
@@ -305,6 +315,15 @@ final class UdpRideTransport implements Closeable {
         discoveryListener = null;
         if (listenerToStop != null) {
             try { nsdManager.stopServiceDiscovery(listenerToStop); } catch (Exception ignored) {}
+        }
+    }
+
+    private void executeNetwork(Runnable work) {
+        if (!running) return;
+        try {
+            scheduler.execute(work);
+        } catch (RejectedExecutionException ignored) {
+            // The call was stopped while an asynchronous NSD callback was arriving.
         }
     }
 
