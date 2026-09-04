@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.ToggleButton;
 
 import org.json.JSONObject;
@@ -42,6 +43,7 @@ public final class MainActivity extends Activity implements RideController.Liste
     private EditText nameField;
     private EditText groupNameField;
     private EditText codeField;
+    private EditText hostField;
     private TextView statusView;
     private TextView participantsView;
     private TextView hotspotView;
@@ -111,17 +113,27 @@ public final class MainActivity extends Activity implements RideController.Liste
         refreshQr.setOnClickListener(view -> updateGroupQr());
         root.addView(refreshQr, margins(0, 8, 0, 0));
 
+        statusView = text("停止中", 16, MINT);
+        root.addView(statusView, margins(0, 18, 0, 0));
+
         LinearLayout actions = card();
-        Button host = button("このAndroidを親機にする", MINT);
+        Button host = button("親機として通話開始", MINT);
         host.setOnClickListener(view -> ensurePermissions(() -> {
             if (!saveAndValidate()) return;
+            onStatus("ローカルWi-Fi親機を開始しています…");
             controller.startHost(name(), groupName(), groupCode());
         }));
         actions.addView(host);
-        Button join = button("親機のWi-Fiに参加済み → 通話開始", CYAN);
+        actions.addView(label("親機IP（通常は自動取得）"), margins(0, 14, 0, 0));
+        hostField = input(preferences.getString("host_address", ""), "例 192.168.43.1");
+        actions.addView(hostField);
+        Button join = button("子機として通話開始", CYAN);
         join.setOnClickListener(view -> ensurePermissions(() -> {
             if (!saveAndValidate()) return;
-            controller.startClient(name(), groupName(), groupCode());
+            String address = hostAddress();
+            if (!address.isEmpty()) hostField.setText(address);
+            onStatus(address.isEmpty() ? "Android親機を探索しています…" : "親機へ接続しています: " + address);
+            controller.startClient(name(), groupName(), groupCode(), address);
         }));
         actions.addView(join, margins(0, 10, 0, 0));
         Button stop = button("通話を停止", Color.rgb(168, 78, 78));
@@ -130,10 +142,9 @@ public final class MainActivity extends Activity implements RideController.Liste
         actions.addView(stop, margins(0, 10, 0, 0));
         root.addView(actions, margins(0, 22, 0, 0));
 
-        statusView = text("停止中", 16, MINT);
-        root.addView(statusView, margins(0, 18, 0, 0));
         participantsView = text("接続: 1 / 6", 14, SECONDARY);
         root.addView(participantsView, margins(0, 4, 0, 0));
+        root.addView(text("人数は保存済みメンバーではなく、現在応答している端末数です。", 12, SECONDARY));
 
         hotspotView = text("親機を開始するとSSID・パスワード・親機IPを表示します。", 14, SECONDARY);
         root.addView(hotspotView, margins(0, 18, 0, 8));
@@ -193,6 +204,7 @@ public final class MainActivity extends Activity implements RideController.Liste
                 .putString("name", name())
                 .putString("group_name", groupName())
                 .putString("group_code", groupCode())
+                .putString("host_address", hostField == null ? "" : hostField.getText().toString().trim())
                 .apply();
         updateGroupQr();
         return true;
@@ -204,7 +216,7 @@ public final class MainActivity extends Activity implements RideController.Liste
         if (Build.VERSION.SDK_INT >= 33) {
             addMissing(missing, Manifest.permission.NEARBY_WIFI_DEVICES);
             addMissing(missing, Manifest.permission.POST_NOTIFICATIONS);
-        }
+        } else addMissing(missing, Manifest.permission.ACCESS_FINE_LOCATION);
         if (Build.VERSION.SDK_INT >= 31) addMissing(missing, Manifest.permission.BLUETOOTH_CONNECT);
         if (missing.isEmpty()) {
             action.run();
@@ -231,7 +243,11 @@ public final class MainActivity extends Activity implements RideController.Liste
     }
 
     @Override public void onStatus(String status) {
-        runOnUiThread(() -> statusView.setText(status));
+        runOnUiThread(() -> {
+            if (statusView == null) return;
+            statusView.setText(status);
+            statusView.setTextColor(MINT);
+        });
     }
 
     @Override public void onPeersChanged(List<RideController.Peer> peers) {
@@ -265,6 +281,7 @@ public final class MainActivity extends Activity implements RideController.Liste
                 statusView.setText(message);
                 statusView.setTextColor(Color.rgb(255, 140, 120));
             }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
         });
     }
 
@@ -354,6 +371,11 @@ public final class MainActivity extends Activity implements RideController.Liste
     private String groupCode() {
         return codeField == null ? preferences.getString("group_code", "000000")
                 : codeField.getText().toString().replaceAll("[^0-9]", "");
+    }
+
+    private String hostAddress() {
+        String entered = hostField == null ? "" : hostField.getText().toString().trim();
+        return entered.isEmpty() ? UdpRideTransport.currentGateway(this) : entered;
     }
 
     private String makeCode() {

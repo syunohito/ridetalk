@@ -1,6 +1,7 @@
 package com.ridetalk.android;
 
 import android.content.Context;
+import android.net.DhcpInfo;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
@@ -35,6 +36,7 @@ final class UdpRideTransport implements Closeable {
     private final String groupName;
     private final String localID;
     private final String localName;
+    private final String configuredHost;
     private final Listener listener;
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
     private final Map<SocketAddress, ClientRecord> clients = new ConcurrentHashMap<>();
@@ -46,6 +48,7 @@ final class UdpRideTransport implements Closeable {
     private volatile InetSocketAddress hostAddress;
     private volatile NsdManager.DiscoveryListener discoveryListener;
     private volatile NsdManager.RegistrationListener registrationListener;
+    private volatile boolean reportedGroupMismatch;
 
     UdpRideTransport(
             Context context,
@@ -54,6 +57,7 @@ final class UdpRideTransport implements Closeable {
             String groupName,
             String localID,
             String localName,
+            String configuredHost,
             Listener listener
     ) {
         this.context = context.getApplicationContext();
@@ -62,6 +66,7 @@ final class UdpRideTransport implements Closeable {
         this.groupName = groupName;
         this.localID = localID;
         this.localName = localName;
+        this.configuredHost = configuredHost == null ? "" : configuredHost.trim();
         this.listener = listener;
         this.nsdManager = (NsdManager) this.context.getSystemService(Context.NSD_SERVICE);
         WifiManager wifi = (WifiManager) this.context.getSystemService(Context.WIFI_SERVICE);
@@ -82,8 +87,19 @@ final class UdpRideTransport implements Closeable {
             registerService();
             listener.onStatus("ローカル親機を開始しました");
         } else {
-            discoverHost();
-            listener.onStatus("Android親機を探索しています");
+            if (!configuredHost.isEmpty()) {
+                try {
+                    connectClient(InetAddress.getByName(configuredHost), LanPacket.PORT);
+                } catch (Exception error) {
+                    listener.onError("入力された親機IPへ接続できません", error);
+                    discoverHost();
+                }
+            } else {
+                discoverHost();
+            }
+            listener.onStatus(configuredHost.isEmpty()
+                    ? "Android親機を自動探索しています"
+                    : "親機へ接続しています: " + configuredHost);
         }
         scheduler.scheduleAtFixedRate(this::sendHello, 0, 2, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(this::pruneClients, 2, 2, TimeUnit.SECONDS);
@@ -118,7 +134,14 @@ final class UdpRideTransport implements Closeable {
                     DatagramPacket datagram = new DatagramPacket(buffer, buffer.length);
                     activeSocket.receive(datagram);
                     LanPacket packet = LanPacket.decode(datagram.getData(), datagram.getLength());
-                    if (!groupCode.equals(packet.groupCode) || localID.equals(packet.senderID)) continue;
+                    if (!groupCode.equals(packet.groupCode)) {
+                        if (!reportedGroupMismatch) {
+                            reportedGroupMismatch = true;
+                            listener.onStatus("端末を検出しましたが参加コードが一致しません");
+                        }
+                        continue;
+                    }
+                    if (localID.equals(packet.senderID)) continue;
 
                     if (hostMode) {
                         SocketAddress source = datagram.getSocketAddress();
@@ -126,7 +149,10 @@ final class UdpRideTransport implements Closeable {
                         if (existing == null && clients.size() >= MAX_REMOTE_PEERS) continue;
                         clients.put(source, new ClientRecord(packet.senderID, System.currentTimeMillis()));
                         broadcast(datagram.getData(), datagram.getLength(), source);
-                        if (existing == null) sendTo(LanPacket.hello(groupCode, groupName, localID, localName), source);
+                        if (existing == null) {
+                            sendTo(LanPacket.hello(groupCode, groupName, localID, localName), source);
+                            listener.onStatus("接続: " + packet.senderName + "（" + (clients.size() + 1) + "人）");
+                        }
                     }
                     listener.onPacket(packet);
                 } catch (Exception error) {
@@ -192,6 +218,22 @@ final class UdpRideTransport implements Closeable {
         if (!hostMode) return;
         long cutoff = System.currentTimeMillis() - 7000;
         clients.entrySet().removeIf(entry -> entry.getValue().lastSeen < cutoff);
+    }
+
+    static String currentGateway(Context context) {
+        try {
+            WifiManager wifi = (WifiManager) context.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo info = wifi.getDhcpInfo();
+            int gateway = info == null ? 0 : info.gateway;
+            if (gateway == 0) return "";
+            return (gateway & 0xff) + "."
+                    + ((gateway >> 8) & 0xff) + "."
+                    + ((gateway >> 16) & 0xff) + "."
+                    + ((gateway >> 24) & 0xff);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private void registerService() {

@@ -19,6 +19,7 @@ actor WiFiAwareMeshTransport {
     private var connection: NWConnection?
     private var heartbeatTask: Task<Void, Never>?
     private var cleanupTask: Task<Void, Never>?
+    private var handshakeTask: Task<Void, Never>?
     private var lastSeen: [RidePeerID: Date] = [:]
     private var isStopping = false
 
@@ -71,8 +72,10 @@ actor WiFiAwareMeshTransport {
         isStopping = true
         heartbeatTask?.cancel()
         cleanupTask?.cancel()
+        handshakeTask?.cancel()
         heartbeatTask = nil
         cleanupTask = nil
+        handshakeTask = nil
         browser?.cancel()
         connection?.cancel()
         browser = nil
@@ -147,6 +150,8 @@ actor WiFiAwareMeshTransport {
               packet.senderID != localHello.peerID.rawValue else { return }
 
         let peerID = RidePeerID(rawValue: packet.senderID)
+        handshakeTask?.cancel()
+        handshakeTask = nil
         let isNew = lastSeen[peerID] == nil
         lastSeen[peerID] = Date()
         if isNew || packet.kind == .hello {
@@ -203,8 +208,20 @@ actor WiFiAwareMeshTransport {
     private func handleConnectionState(_ state: NWConnection.State) {
         switch state {
         case .ready:
-            continuation.yield(.status("Android親機へ接続しました"))
+            continuation.yield(.status("Android親機が見つかりました。応答待ちです"))
             sendHello()
+            handshakeTask?.cancel()
+            handshakeTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                await self?.sendHello()
+                try? await Task.sleep(for: .milliseconds(750))
+                guard !Task.isCancelled else { return }
+                await self?.sendHello()
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                await self?.reportMissingHandshake()
+            }
         case .waiting:
             continuation.yield(.status("Android親機への再接続を待っています"))
         case .failed(let error):
@@ -218,6 +235,11 @@ actor WiFiAwareMeshTransport {
         default:
             break
         }
+    }
+
+    private func reportMissingHandshake() {
+        guard lastSeen.isEmpty, !isStopping else { return }
+        continuation.yield(.failed("親機から応答がありません。同じ参加コードと親機IPを確認してください"))
     }
 }
 

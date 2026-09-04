@@ -80,7 +80,14 @@ final class RideController implements Closeable {
     boolean isRunning() { return running; }
 
     void startHost(String name, String groupName, String groupCode) {
-        if (running || hotspot != null) return;
+        if (running) {
+            notifyStatus("親機としてすでに通話中です");
+            return;
+        }
+        if (hotspot != null) {
+            notifyStatus("ローカルWi-Fi親機を準備中です");
+            return;
+        }
         configureIdentity(name, groupName, groupCode);
         notifyStatus("ローカルWi-Fi親機を準備しています");
         hotspot = new HotspotController(context);
@@ -100,10 +107,13 @@ final class RideController implements Closeable {
         });
     }
 
-    void startClient(String name, String groupName, String groupCode) {
-        if (running) return;
+    void startClient(String name, String groupName, String groupCode, String hostAddress) {
+        if (running) {
+            notifyStatus("すでに通話中です。切り替える場合は先に停止してください");
+            return;
+        }
         configureIdentity(name, groupName, groupCode);
-        startRuntime(false);
+        startRuntime(false, hostAddress);
     }
 
     private void configureIdentity(String name, String group, String code) {
@@ -114,11 +124,16 @@ final class RideController implements Closeable {
     }
 
     private void startRuntime(boolean hostMode) {
+        startRuntime(hostMode, "");
+    }
+
+    private void startRuntime(boolean hostMode, String hostAddress) {
         try {
             peers.clear();
             context.startForegroundService(new Intent(context, RideForegroundService.class));
             UdpRideTransport nextTransport = new UdpRideTransport(
                     context, hostMode, groupCode, groupName, localID, localName,
+                    hostAddress,
                     new UdpRideTransport.Listener() {
                         @Override public void onPacket(LanPacket packet) { handlePacket(packet); }
                         @Override public void onStatus(String status) { notifyStatus(status); }

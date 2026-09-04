@@ -51,26 +51,32 @@ final class HotspotController implements Closeable {
             callback.onFailed("親機はすでに動作しています");
             return;
         }
-        wifiManager.startLocalOnlyHotspot(new WifiManager.LocalOnlyHotspotCallback() {
-            @Override public void onStarted(WifiManager.LocalOnlyHotspotReservation value) {
-                reservation = value;
-                SoftApConfiguration config = value.getSoftApConfiguration();
-                mainHandler.postDelayed(() -> callback.onStarted(new HotspotInfo(
-                        config.getSsid() == null ? "RideTalk" : config.getSsid(),
-                        config.getPassphrase() == null ? "" : config.getPassphrase(),
-                        findHotspotAddress()
-                )), 1200);
-            }
+        try {
+            wifiManager.startLocalOnlyHotspot(new WifiManager.LocalOnlyHotspotCallback() {
+                @Override public void onStarted(WifiManager.LocalOnlyHotspotReservation value) {
+                    reservation = value;
+                    SoftApConfiguration config = value.getSoftApConfiguration();
+                    mainHandler.postDelayed(() -> callback.onStarted(new HotspotInfo(
+                            config.getSsid() == null ? "RideTalk" : config.getSsid(),
+                            config.getPassphrase() == null ? "" : config.getPassphrase(),
+                            findHotspotAddress()
+                    )), 1200);
+                }
 
-            @Override public void onStopped() {
-                reservation = null;
-            }
+                @Override public void onStopped() {
+                    reservation = null;
+                }
 
-            @Override public void onFailed(int reason) {
-                reservation = null;
-                callback.onFailed("ローカルWi-Fiを開始できません（" + reason + "）");
-            }
-        }, mainHandler);
+                @Override public void onFailed(int reason) {
+                    reservation = null;
+                    callback.onFailed("ローカルWi-Fiを開始できません（" + reason + "）");
+                }
+            }, mainHandler);
+        } catch (SecurityException error) {
+            callback.onFailed("付近のデバイス権限がありません。Android設定でRideTalkに許可してください");
+        } catch (Exception error) {
+            callback.onFailed("ローカルWi-Fiを開始できません: " + error.getMessage());
+        }
     }
 
     private static String findHotspotAddress() {
