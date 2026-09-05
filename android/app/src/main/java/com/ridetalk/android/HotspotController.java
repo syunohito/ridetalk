@@ -78,6 +78,7 @@ final class HotspotController implements Closeable {
                 @Override public void onStopped() {
                     cancelPendingStartedCallback();
                     reservation = null;
+                    if (!closed) callback.onFailed("親機のローカルWi-Fiが停止したため、通話を終了しました。再度開始してください");
                 }
 
                 @Override public void onFailed(int reason) {

@@ -165,13 +165,13 @@ public final class MainActivity extends Activity implements RideController.Liste
         audioCard.addView(label("全体音量"));
         SeekBar master = new SeekBar(this);
         master.setMax(100);
-        master.setProgress(100);
+        master.setProgress(Math.round(controller.masterVolume() * 100));
         master.setOnSeekBarChangeListener(new SimpleSeekListener(value -> controller.setMasterVolume(value / 100f)));
         audioCard.addView(master);
         ToggleButton mute = new ToggleButton(this);
         mute.setTextOn("マイクミュート中");
         mute.setTextOff("マイクON");
-        mute.setChecked(false);
+        mute.setChecked(controller.isMicrophoneMuted());
         mute.setOnCheckedChangeListener((button, checked) -> controller.setMicrophoneMuted(checked));
         audioCard.addView(mute, margins(0, 8, 0, 0));
         root.addView(audioCard, margins(0, 22, 0, 0));

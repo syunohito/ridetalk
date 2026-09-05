@@ -61,6 +61,8 @@ final class RideController implements Closeable {
     private volatile RideAudioEngine audio;
     private volatile HotspotController hotspot;
     private volatile boolean running;
+    private volatile boolean microphoneMuted;
+    private volatile float masterVolume = 1f;
     private volatile String localName = "ライダー";
     private volatile String groupName = "ツーリンググループ";
     private volatile String groupCode = "000000";
@@ -83,6 +85,8 @@ final class RideController implements Closeable {
     }
 
     boolean isRunning() { return running; }
+    boolean isMicrophoneMuted() { return microphoneMuted; }
+    float masterVolume() { return masterVolume; }
 
     void startHost(String name, String groupName, String groupCode) {
         if (running) {
@@ -95,18 +99,19 @@ final class RideController implements Closeable {
         }
         configureIdentity(name, groupName, groupCode);
         notifyStatus("ローカルWi-Fi親機を準備しています");
-        hotspot = new HotspotController(context);
-        hotspot.start(new HotspotController.Callback() {
+        HotspotController nextHotspot = new HotspotController(context);
+        hotspot = nextHotspot;
+        nextHotspot.start(new HotspotController.Callback() {
             @Override public void onStarted(HotspotController.HotspotInfo info) {
+                if (hotspot != nextHotspot) return;
                 Listener activeListener = listener;
                 if (activeListener != null) activeListener.onHotspotStarted(info);
                 startRuntime(true);
             }
 
             @Override public void onFailed(String message) {
-                HotspotController active = hotspot;
-                hotspot = null;
-                if (active != null) active.close();
+                if (hotspot != nextHotspot) return;
+                stop();
                 notifyError(message);
             }
         });
@@ -152,6 +157,8 @@ final class RideController implements Closeable {
             transport = nextTransport;
 
             RideAudioEngine nextAudio = new RideAudioEngine(context);
+            nextAudio.setMicrophoneMuted(microphoneMuted);
+            nextAudio.setMasterVolume(masterVolume);
             audio = nextAudio;
             running = true;
             nextAudio.start(new RideAudioEngine.CaptureListener() {
@@ -233,8 +240,9 @@ final class RideController implements Closeable {
     }
 
     void setMasterVolume(float volume) {
+        masterVolume = Math.max(0f, Math.min(1f, volume));
         RideAudioEngine active = audio;
-        if (active != null) active.setMasterVolume(volume);
+        if (active != null) active.setMasterVolume(masterVolume);
     }
 
     boolean selectAudioOutput(int deviceID) {
@@ -260,6 +268,7 @@ final class RideController implements Closeable {
     }
 
     void setMicrophoneMuted(boolean muted) {
+        microphoneMuted = muted;
         RideAudioEngine active = audio;
         if (active != null) active.setMicrophoneMuted(muted);
         UdpRideTransport activeTransport = transport;

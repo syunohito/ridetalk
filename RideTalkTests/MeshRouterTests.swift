@@ -4,6 +4,30 @@ import XCTest
 @testable import RideTalk
 
 final class MeshRouterTests: XCTestCase {
+    @MainActor
+    func testStoppingDuringPermissionRequestDoesNotRestartCall() async {
+        var reply: CheckedContinuation<Bool, Never>?
+        let model = RideAppModel(requestMicrophonePermission: {
+            await withCheckedContinuation { reply = $0 }
+        })
+        model.createGroup(name: "Lifecycle regression")
+        let start = Task { await model.startRide() }
+        for _ in 0..<100 {
+            if reply != nil { break }
+            await Task.yield()
+        }
+        guard let permissionReply = reply else {
+            start.cancel()
+            return XCTFail("Permission request did not start")
+        }
+        await model.stopRide()
+        permissionReply.resume(returning: true)
+        await start.value
+        XCTAssertEqual(model.state, .idle)
+        XCTAssertFalse(model.isActive)
+        XCTAssertTrue(model.peers.isEmpty)
+    }
+
     func testAndroidHelloPacketDecodesOnIOS() throws {
         let json = #"{"version":1,"kind":"hello","packetID":"11111111-1111-1111-1111-111111111111","groupCode":"123456","groupName":"山道チーム","senderID":"22222222-2222-2222-2222-222222222222","senderName":"Android","sequence":0,"sentAtMilliseconds":1000,"voiceSequence":null,"level":null,"audio":null,"muted":null,"pingTimestamp":null}"#
 

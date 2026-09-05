@@ -49,6 +49,7 @@ final class RideAppModel: ObservableObject {
     private var voiceContinuation: AsyncStream<EncodedVoiceFrame>.Continuation?
     private var speakingResetTasks: [RidePeerID: Task<Void, Never>] = [:]
     private var lastSpeakingActivity: [RidePeerID: Date] = [:]
+    private let requestMicrophonePermission: @MainActor () async -> Bool
 
     private static let groupsKey = "RideTalk.groups"
     private static let selectedGroupCodeKey = "RideTalk.selectedGroupCode"
@@ -56,7 +57,10 @@ final class RideAppModel: ObservableObject {
     private static let peerVolumesKey = "RideTalk.peerVolumes"
     private static let lanHostAddressKey = "RideTalk.lanHostAddress"
 
-    init() {
+    init(requestMicrophonePermission: @escaping @MainActor () async -> Bool = {
+        await AVAudioApplication.requestRecordPermission()
+    }) {
+        self.requestMicrophonePermission = requestMicrophonePermission
         let defaults = UserDefaults.standard
         lanHostAddress = defaults.string(forKey: Self.lanHostAddressKey) ?? ""
         let loadedGroups: [RideGroup]
@@ -224,8 +228,11 @@ final class RideAppModel: ObservableObject {
         statusText = "Android親機のWi-Fiへ接続して通話を開始できます"
     }
 
+    private var callGeneration = UUID()
+    private var isStopping = false
+
     func startRide() async {
-        guard !isActive else { return }
+        guard !isActive, !isStopping else { return }
         guard let selectedGroup else {
             statusText = "先にグループを作成するか、参加してください"
             appendLog(statusText)
@@ -238,10 +245,13 @@ final class RideAppModel: ObservableObject {
 
         saveDisplayName()
         state = .connecting
+        let generation = UUID()
+        callGeneration = generation
         statusText = "マイクと端末間通信を開始しています"
 
         do {
-            let permission = await AVAudioApplication.requestRecordPermission()
+            let permission = await requestMicrophonePermission()
+            guard callGeneration == generation, !isStopping else { return }
             guard permission else {
                 throw RideAppError.microphonePermissionDenied
             }
@@ -275,15 +285,23 @@ final class RideAppModel: ObservableObject {
             eventTask = Task { [weak self] in
                 for await event in transport.events {
                     guard !Task.isCancelled else { break }
+                    guard self?.callGeneration == generation, self?.isStopping == false else { break }
                     await self?.handle(event)
                 }
             }
             try await transport.start()
+            guard callGeneration == generation, !isStopping else {
+                await transport.stop()
+                return
+            }
 
             state = .riding
             statusText = "Android親機を探索中"
             appendLog("オフライン通話を開始しました")
         } catch {
+            guard callGeneration == generation, !isStopping else { return }
+            isStopping = true
+            defer { isStopping = false }
             audioEngine.stop()
             voiceContinuation?.finish()
             voiceContinuation = nil
@@ -300,7 +318,10 @@ final class RideAppModel: ObservableObject {
     }
 
     func stopRide() async {
-        guard isActive || transport != nil else { return }
+        guard !isStopping, isActive || transport != nil else { return }
+        isStopping = true
+        callGeneration = UUID()
+        defer { isStopping = false }
         audioEngine.stop()
         voiceContinuation?.finish()
         voiceContinuation = nil
@@ -358,7 +379,9 @@ final class RideAppModel: ObservableObject {
 
         case .envelope(let envelope, let directPeer):
             guard let transport else { return }
+            let generation = callGeneration
             let connected = await transport.connectedPeerIDs()
+            guard generation == callGeneration, !isStopping else { return }
             let decision = router.ingest(
                 envelope,
                 from: directPeer,

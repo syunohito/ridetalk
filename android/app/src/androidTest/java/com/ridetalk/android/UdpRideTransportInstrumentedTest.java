@@ -22,6 +22,24 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class UdpRideTransportInstrumentedTest {
+    @Test public void audioPreferencesSurviveStopAndControllerReattachment() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            RideController controller = RideController.get(context);
+            try {
+                controller.setMicrophoneMuted(true);
+                controller.setMasterVolume(0.25f);
+                controller.stop();
+                RideController reattached = RideController.get(context);
+                assertTrue("停止後にマイクミュートが解除されました", reattached.isMicrophoneMuted());
+                assertEquals(0.25f, reattached.masterVolume(), 0.001f);
+            } finally {
+                controller.setMicrophoneMuted(false);
+                controller.setMasterVolume(1f);
+            }
+        });
+    }
+
     @Test public void audioEngineCanStartPlayAndStopRepeatedly() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(
