@@ -22,6 +22,29 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class UdpRideTransportInstrumentedTest {
+    @Test public void clientCanStartBeforeHostWithoutErrorSpam() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch connected = new CountDownLatch(1);
+        UdpRideTransport client = new UdpRideTransport(context, false, "456789", "Late host",
+                "11111111-1111-1111-1111-111111111111", "Client", "127.0.0.1",
+                listener("22222222-2222-2222-2222-222222222222", new byte[0],
+                        connected, new CountDownLatch(1), failure));
+        UdpRideTransport host = new UdpRideTransport(context, true, "456789", "Late host",
+                "22222222-2222-2222-2222-222222222222", "Host", "", quietListener(failure));
+        try {
+            client.start();
+            // Force initial hellos to reach an unopened UDP port.
+            Thread.sleep(2300);
+            host.start();
+            assertTrue("遅れて起動した親機へ接続できません", connected.await(8, TimeUnit.SECONDS));
+            if (failure.get() != null) throw new AssertionError("親機起動待ちでエラーが発生しました", failure.get());
+        } finally {
+            client.close();
+            host.close();
+        }
+    }
+
     @Test public void audioPreferencesSurviveStopAndControllerReattachment() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
@@ -360,7 +383,7 @@ public final class UdpRideTransportInstrumentedTest {
             assertTrue("同一senderIDの再接続が枠を二重消費しました",
                     hostSawFiveUniqueClients.await(8, TimeUnit.SECONDS));
             assertEquals("親機が保持する一意な子機数が不正です", 5, uniqueClients.size());
-            assertNull("5台接続・再接続処理で例外が発生しました", failure.get());
+            if (failure.get() != null) throw new AssertionError("5台接続・再接続処理で例外が発生しました", failure.get());
         } finally {
             for (UdpRideTransport client : clients) client.close();
             host.close();

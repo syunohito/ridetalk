@@ -12,6 +12,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.PortUnreachableException;
 import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.Map;
@@ -64,6 +65,7 @@ final class UdpRideTransport implements Closeable {
     private volatile boolean reportedGroupMismatch;
     private volatile long lastRelayErrorAt;
     private volatile long lastReceiveErrorAt;
+    private volatile boolean waitingForHost = true;
 
     UdpRideTransport(
             Context context,
@@ -186,6 +188,7 @@ final class UdpRideTransport implements Closeable {
                 }
             }
         } catch (Exception error) {
+            if (isTemporarilyUnavailableHost(error)) return;
             if (running) listener.onError("送信に失敗しました", error);
         }
     }
@@ -206,6 +209,10 @@ final class UdpRideTransport implements Closeable {
                         continue;
                     }
                     if (localID.equalsIgnoreCase(packet.senderID)) continue;
+                    if (!hostMode && waitingForHost) {
+                        waitingForHost = false;
+                        listener.onStatus("親機の応答を確認しました");
+                    }
 
                     long now = SystemClock.elapsedRealtime();
                     SocketAddress source = datagram.getSocketAddress();
@@ -249,7 +256,7 @@ final class UdpRideTransport implements Closeable {
             client.connect(hostAddress);
             socket = client;
             startReceiveLoop(client);
-            listener.onStatus("親機へ接続しました: " + address.getHostAddress());
+            listener.onStatus("親機の応答を待っています: " + address.getHostAddress());
             sendHello();
             stopDiscovery();
         } catch (Exception error) {
@@ -313,12 +320,24 @@ final class UdpRideTransport implements Closeable {
     }
 
     private void reportReceiveError(Exception error) {
+        if (isTemporarilyUnavailableHost(error)) return;
         long now = System.currentTimeMillis();
         if (now - lastReceiveErrorAt < 5000) return;
         lastReceiveErrorAt = now;
         String detail = error.getMessage();
         if (detail == null || detail.isEmpty()) detail = error.getClass().getSimpleName();
         listener.onError("受信に失敗しました（" + detail + "）", null);
+    }
+
+    private boolean isTemporarilyUnavailableHost(Exception error) {
+        if (hostMode || !(error instanceof PortUnreachableException)) return false;
+        // A connected UDP socket can report ICMP port-unreachable while the
+        // host is still starting. Keep the periodic hello retry alive.
+        if (running && !waitingForHost) {
+            waitingForHost = true;
+            listener.onStatus("親機の応答がありません。再接続を待っています");
+        }
+        return true;
     }
 
     private void prunePeers() {
