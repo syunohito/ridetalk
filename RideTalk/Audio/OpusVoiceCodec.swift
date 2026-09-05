@@ -116,9 +116,10 @@ final class OpusVoiceDecoder {
 }
 
 struct VoiceNoiseGate {
-    static let openThreshold: Float = 0.025
-    static let closeThreshold: Float = 0.012
-    static let hangoverFrames = 10
+    static let openThreshold: Float = 0.003
+    static let closeThreshold: Float = 0.0015
+    // Keep quiet syllables and word endings for 500 ms without buffering audio.
+    static let hangoverFrames = 25
 
     private(set) var isOpen = false
     private var remainingHangoverFrames = 0

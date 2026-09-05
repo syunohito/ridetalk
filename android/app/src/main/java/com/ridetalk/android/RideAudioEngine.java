@@ -83,6 +83,7 @@ final class RideAudioEngine implements Closeable {
 
     private void captureLoop(CaptureListener listener) {
         short[] frame = new short[FRAME_SAMPLES];
+        VoiceNoiseGate gate = new VoiceNoiseGate();
         while (running) {
             int offset = 0;
             while (running && offset < FRAME_SAMPLES) {
@@ -98,16 +99,7 @@ final class RideAudioEngine implements Closeable {
             }
             if (!running || microphoneMuted) continue;
 
-            double sum = 0;
-            for (short sample : frame) {
-                double normalized = sample / 32768.0;
-                sum += normalized * normalized;
-            }
-            float level = (float) Math.sqrt(sum / FRAME_SAMPLES);
-            if (level < 0.008f) {
-                for (int index = 0; index < frame.length; index++) frame[index] = 0;
-                level = 0;
-            }
+            float level = gate.process(frame);
             byte[] encoded = encoder.encode(frame);
             if (encoded == null) {
                 running = false;

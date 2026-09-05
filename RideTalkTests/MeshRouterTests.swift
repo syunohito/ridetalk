@@ -60,6 +60,18 @@ final class MeshRouterTests: XCTestCase {
         XCTAssertFalse(gate.isOpen)
     }
 
+    func testNoiseGatePreservesQuietVoiceAndWordEndings() {
+        var gate = VoiceNoiseGate()
+        let quietVoice = [Int16](repeating: 200, count: 320)
+        let ending = [Int16](repeating: 30, count: 320)
+        XCTAssertGreaterThan(gate.process(quietVoice).level, 0)
+        for _ in 0..<VoiceNoiseGate.hangoverFrames {
+            XCTAssertEqual(gate.process(ending).samples, ending)
+        }
+        XCTAssertEqual(gate.process(ending).level, 0)
+        XCTAssertGreaterThan(gate.process(quietVoice).level, 0)
+    }
+
     func testGroupInviteRoundTrip() throws {
         let invite = RideGroupInvite(groupName: "山道チーム", joinCode: "123456")
         let decoded = try XCTUnwrap(RideGroupInvite(payload: invite.payload))
