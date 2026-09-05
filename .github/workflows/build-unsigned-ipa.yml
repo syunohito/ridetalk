@@ -6,6 +6,13 @@ on:
       - "RideTalk/**"
       - "RideTalkTests/**"
       - "RideTalk.xcodeproj/**"
+      - "android/app/src/main/java/com/ridetalk/android/LanPacket.java"
+      - "android/app/src/main/java/com/ridetalk/android/UdpRideTransport.java"
+      - "android/app/src/main/java/com/ridetalk/android/OpusCodec.java"
+      - "android/app/src/main/java/com/ridetalk/android/RideAudioEngine.java"
+      - "android/app/src/main/cpp/**"
+      - "android/app/src/test/**"
+      - "android/app/src/androidTest/**"
       - ".github/workflows/build-unsigned-ipa.yml"
   workflow_dispatch:
 
@@ -36,6 +43,7 @@ jobs:
         run: |
           echo "DERIVED_DATA_PATH=$RUNNER_TEMP/RideTalkDerivedData" >> "$GITHUB_ENV"
           echo "SOURCE_PACKAGES_PATH=$RUNNER_TEMP/RideTalkSourcePackages" >> "$GITHUB_ENV"
+          echo "IOS_TEST_RESULT_PATH=$RUNNER_TEMP/RideTalkTests.xcresult" >> "$GITHUB_ENV"
 
       - name: Verify Xcode, project, target, and shared scheme
         shell: bash
@@ -63,6 +71,7 @@ jobs:
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH"
 
       - name: Test iOS and Android wire compatibility
+        id: ios_tests
         shell: bash
         run: |
           set -euo pipefail
@@ -82,9 +91,21 @@ jobs:
             -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$IOS_TEST_RESULT_PATH" \
             -derivedDataPath "$DERIVED_DATA_PATH" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload iOS test diagnostics on failure
+        if: ${{ steps.ios_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RideTalk-iOS-test-results-${{ github.run_number }}
+          path: |
+            ${{ env.IOS_TEST_RESULT_PATH }}
+            ${{ env.DERIVED_DATA_PATH }}/Logs/Test/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build unsigned Release app for iphoneos
         shell: bash

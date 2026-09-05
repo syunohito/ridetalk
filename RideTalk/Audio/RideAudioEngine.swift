@@ -5,7 +5,9 @@ import OSLog
 final class RideAudioEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let logger = Logger(subsystem: "RideTalk", category: "Audio")
+    private let captureQueue = DispatchQueue(label: "RideTalk.AudioCapture", qos: .userInteractive)
     private let playbackQueue = DispatchQueue(label: "RideTalk.AudioPlayback")
+    private let captureStateLock = NSLock()
     private var playerNodes: [RidePeerID: AVAudioPlayerNode] = [:]
     private var converter: AVAudioConverter?
     private var targetFormat: AVAudioFormat?
@@ -18,10 +20,27 @@ final class RideAudioEngine: @unchecked Sendable {
     private var noiseGate = VoiceNoiseGate()
     private var isInputTapInstalled = false
     private var peerVolumes: [RidePeerID: Float] = [:]
+    private var scheduledPlaybackFrames: [RidePeerID: Int] = [:]
+    private var playbackGenerations: [RidePeerID: UInt64] = [:]
     private var masterVolume: Float = 1
+    private var acceptingPlayback = false
+    private var captureGeneration: UInt64 = 0
+    private var acceptingCapture = false
+    private var microphoneMuted = false
+    private var pendingCaptureBuffers = 0
     private(set) var isRunning = false
-    var isMuted = false
     private var isPlaybackMuted = false
+
+    private static let maximumScheduledPlaybackFrames = 5
+
+    var isMuted: Bool {
+        get { captureStateLock.withLock { microphoneMuted } }
+        set { setMicrophoneMuted(newValue) }
+    }
+
+    func setMicrophoneMuted(_ muted: Bool) {
+        captureStateLock.withLock { microphoneMuted = muted }
+    }
 
     func start(onCapturedFrame: @escaping @Sendable (EncodedVoiceFrame) -> Void) throws {
         guard !isRunning else { return }
@@ -53,40 +72,67 @@ final class RideAudioEngine: @unchecked Sendable {
             throw AudioEngineError.unsupportedInputFormat
         }
 
-        self.targetFormat = targetFormat
-        self.converter = converter
-        self.voiceEncoder = voiceEncoder
-        nextVoiceSequence = 0
-        noiseGate = VoiceNoiseGate()
+        captureQueue.sync {
+            self.targetFormat = targetFormat
+            self.converter = converter
+            self.voiceEncoder = voiceEncoder
+            self.pendingCaptureSamples.removeAll(keepingCapacity: true)
+            self.nextVoiceSequence = 0
+            self.noiseGate = VoiceNoiseGate()
+            self.onCapturedFrame = onCapturedFrame
+        }
+        let generation = captureStateLock.withLock { () -> UInt64 in
+            captureGeneration &+= 1
+            acceptingCapture = true
+            return captureGeneration
+        }
         input.installTap(onBus: 0, bufferSize: 960, format: inputFormat) { [weak self] buffer, _ in
-            self?.capture(buffer)
+            self?.enqueueCapture(buffer, generation: generation)
         }
         isInputTapInstalled = true
 
         engine.prepare()
         try engine.start()
+        playbackQueue.sync {
+            acceptingPlayback = true
+        }
         isRunning = true
     }
 
     func stop() {
+        captureStateLock.withLock {
+            acceptingCapture = false
+            captureGeneration &+= 1
+        }
         if isInputTapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             isInputTapInstalled = false
         }
+        playbackQueue.sync {
+            acceptingPlayback = false
+        }
         engine.stop()
 
+        captureQueue.sync {
+            converter = nil
+            targetFormat = nil
+            pendingCaptureSamples.removeAll(keepingCapacity: false)
+            voiceEncoder = nil
+            onCapturedFrame = nil
+        }
+
         playbackQueue.sync {
-            playerNodes.values.forEach { $0.stop() }
+            for node in playerNodes.values {
+                node.stop()
+                engine.detach(node)
+            }
             playerNodes.removeAll()
             voiceDecoders.removeAll()
             lastVoiceSequences.removeAll()
+            scheduledPlaybackFrames.removeAll()
+            playbackGenerations.removeAll()
         }
 
-        converter = nil
-        targetFormat = nil
-        pendingCaptureSamples.removeAll(keepingCapacity: false)
-        voiceEncoder = nil
-        onCapturedFrame = nil
         isRunning = false
         try? AVAudioSession.sharedInstance().setActive(
             false,
@@ -103,21 +149,40 @@ final class RideAudioEngine: @unchecked Sendable {
             }
             self.voiceDecoders.removeValue(forKey: peerID)
             self.lastVoiceSequences.removeValue(forKey: peerID)
+            self.scheduledPlaybackFrames.removeValue(forKey: peerID)
+            self.playbackGenerations[peerID, default: 0] &+= 1
             self.peerVolumes.removeValue(forKey: peerID)
         }
     }
 
     func play(_ frame: EncodedVoiceFrame, from peerID: RidePeerID) {
-        guard isRunning, !isPlaybackMuted, !frame.payload.isEmpty else { return }
-
         playbackQueue.async { [weak self] in
-            guard let self, let targetFormat = self.targetFormat else { return }
+            guard let self,
+                  self.acceptingPlayback,
+                  !self.isPlaybackMuted,
+                  !frame.payload.isEmpty,
+                  let targetFormat = self.captureQueue.sync(execute: { self.targetFormat }) else { return }
             do {
-                let decoder = try self.voiceDecoder(for: peerID)
-                if let lastSequence = self.lastVoiceSequences[peerID] {
+                var lastSequence = self.lastVoiceSequences[peerID]
+                var recoveryFrameCount = 0
+                if let lastSequence {
                     let distance = frame.voiceSequence &- lastSequence
                     guard distance > 0, distance < UInt32.max / 2 else { return }
+                    if distance > 1 {
+                        recoveryFrameCount = min(Int(distance - 2), 2) + 1
+                    }
+                }
 
+                let alreadyScheduled = self.scheduledPlaybackFrames[peerID, default: 0]
+                if alreadyScheduled + recoveryFrameCount + 1
+                    > Self.maximumScheduledPlaybackFrames {
+                    self.flushPlayback(for: peerID)
+                    lastSequence = nil
+                }
+
+                let decoder = try self.voiceDecoder(for: peerID)
+                if let lastSequence {
+                    let distance = frame.voiceSequence &- lastSequence
                     if distance > 1 {
                         let missingBeforeFEC = min(Int(distance - 2), 2)
                         for _ in 0..<missingBeforeFEC {
@@ -159,9 +224,9 @@ final class RideAudioEngine: @unchecked Sendable {
     }
 
     func setPlaybackMuted(_ muted: Bool) {
-        isPlaybackMuted = muted
         playbackQueue.async { [weak self] in
             guard let self else { return }
+            self.isPlaybackMuted = muted
             for (peerID, node) in self.playerNodes {
                 node.volume = muted ? 0 : (self.peerVolumes[peerID] ?? 1)
                 if muted {
@@ -171,6 +236,8 @@ final class RideAudioEngine: @unchecked Sendable {
             if muted {
                 self.voiceDecoders.removeAll()
                 self.lastVoiceSequences.removeAll()
+                self.scheduledPlaybackFrames.removeAll()
+                self.playbackGenerations = self.playbackGenerations.mapValues { $0 &+ 1 }
             }
         }
     }
@@ -244,14 +311,57 @@ final class RideAudioEngine: @unchecked Sendable {
         }
 
         let player = playerNode(for: peerID, format: format)
-        player.scheduleBuffer(buffer)
+        let generation = playbackGenerations[peerID, default: 0]
+        scheduledPlaybackFrames[peerID, default: 0] += 1
+        player.scheduleBuffer(
+            buffer,
+            completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            self?.playbackQueue.async { [weak self] in
+                guard let self,
+                      self.playbackGenerations[peerID, default: 0] == generation else { return }
+                self.scheduledPlaybackFrames[peerID] = max(
+                    0,
+                    self.scheduledPlaybackFrames[peerID, default: 1] - 1
+                )
+            }
+        }
         if !player.isPlaying {
             player.play()
         }
     }
 
-    private func capture(_ inputBuffer: AVAudioPCMBuffer) {
-        guard !isMuted,
+    private func flushPlayback(for peerID: RidePeerID) {
+        playerNodes[peerID]?.stop()
+        playbackGenerations[peerID, default: 0] &+= 1
+        scheduledPlaybackFrames[peerID] = 0
+        voiceDecoders.removeValue(forKey: peerID)
+        lastVoiceSequences.removeValue(forKey: peerID)
+    }
+
+    private func enqueueCapture(_ inputBuffer: AVAudioPCMBuffer, generation: UInt64) {
+        let shouldCapture = captureStateLock.withLock { () -> Bool in
+            guard acceptingCapture, captureGeneration == generation,
+                  !microphoneMuted, pendingCaptureBuffers < 3 else { return false }
+            pendingCaptureBuffers += 1
+            return true
+        }
+        guard shouldCapture else { return }
+        guard let copiedBuffer = Self.copyPCMBuffer(inputBuffer) else {
+            captureStateLock.withLock { pendingCaptureBuffers -= 1 }
+            return
+        }
+
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            defer { self.captureStateLock.withLock { self.pendingCaptureBuffers -= 1 } }
+            guard self.isCaptureGenerationActive(generation) else { return }
+            self.capture(copiedBuffer.buffer, generation: generation)
+        }
+    }
+
+    private func capture(_ inputBuffer: AVAudioPCMBuffer, generation: UInt64) {
+        guard isCaptureGenerationActive(generation),
               let converter,
               let targetFormat else { return }
 
@@ -295,6 +405,7 @@ final class RideAudioEngine: @unchecked Sendable {
         let samplesPerFrame = EncodedVoiceFrame.samplesPerFrame
 
         while pendingCaptureSamples.count >= samplesPerFrame {
+            guard isCaptureGenerationActive(generation) else { return }
             let frameSamples = Array(pendingCaptureSamples.prefix(samplesPerFrame))
             pendingCaptureSamples.removeFirst(samplesPerFrame)
             let gated = noiseGate.process(frameSamples)
@@ -315,6 +426,43 @@ final class RideAudioEngine: @unchecked Sendable {
                 )
             }
         }
+    }
+
+    private func isCaptureGenerationActive(_ generation: UInt64) -> Bool {
+        captureStateLock.withLock {
+            acceptingCapture && captureGeneration == generation && !microphoneMuted
+        }
+    }
+
+    private static func copyPCMBuffer(_ source: AVAudioPCMBuffer) -> SendablePCMBuffer? {
+        guard let copy = AVAudioPCMBuffer(
+            pcmFormat: source.format,
+            frameCapacity: source.frameLength
+        ) else { return nil }
+        copy.frameLength = source.frameLength
+
+        let sourceBuffers = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+        let destinationBuffers = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        guard sourceBuffers.count == destinationBuffers.count else { return nil }
+        for index in sourceBuffers.indices {
+            let sourceBuffer = sourceBuffers[index]
+            var destinationBuffer = destinationBuffers[index]
+            guard let sourceData = sourceBuffer.mData,
+                  let destinationData = destinationBuffer.mData else { return nil }
+            let byteCount = min(sourceBuffer.mDataByteSize, destinationBuffer.mDataByteSize)
+            memcpy(destinationData, sourceData, Int(byteCount))
+            destinationBuffer.mDataByteSize = byteCount
+            destinationBuffers[index] = destinationBuffer
+        }
+        return SendablePCMBuffer(buffer: copy)
+    }
+}
+
+private final class SendablePCMBuffer: @unchecked Sendable {
+    let buffer: AVAudioPCMBuffer
+
+    init(buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
     }
 }
 

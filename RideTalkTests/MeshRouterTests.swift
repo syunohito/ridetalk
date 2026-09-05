@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import RideTalk
 
@@ -259,4 +260,294 @@ final class MeshRouterTests: XCTestCase {
         XCTAssertTrue(atF.deliverLocally)
         XCTAssertNil(atF.forwardedEnvelope)
     }
+
+    @MainActor
+    func testLANTransportExchangesHelloVoiceAndLeavingWithUDPHost() async throws {
+        let groupCode = "246810"
+        let localHello = PeerHello(
+            protocolVersion: MeshEnvelope.protocolVersion,
+            peerID: RidePeerID(),
+            displayName: "iPhone",
+            groupName: "Loopback",
+            groupCode: groupCode
+        )
+        let host = try FakeAndroidUDPHost(groupCode: groupCode)
+        host.start()
+        defer { host.stop() }
+
+        let hostBecameReady = await eventually { host.isReady }
+        XCTAssertTrue(hostBecameReady)
+
+        let transport = WiFiAwareMeshTransport(localHello: localHello, host: "127.0.0.1")
+        let probe = TransportEventProbe()
+        let eventTask = Task {
+            for await event in transport.events {
+                await probe.record(event)
+            }
+        }
+        addTeardownBlock {
+            await transport.stop()
+            eventTask.cancel()
+            await eventTask.value
+        }
+
+        try await transport.start()
+        let joinedHost = await eventually { await probe.didJoinHost }
+        XCTAssertTrue(joinedHost)
+        let receivedHostVoice = await eventually { await probe.didReceiveHostVoice }
+        XCTAssertTrue(receivedHostVoice)
+
+        let localVoice = MeshEnvelope(
+            origin: localHello.peerID,
+            previousHop: localHello.peerID,
+            sequence: 1,
+            payload: .voice(
+                EncodedVoiceFrame(
+                    payload: Data([9, 8, 7]),
+                    level: 0.5,
+                    voiceSequence: 1
+                )
+            )
+        )
+        await transport.send(localVoice)
+        let hostReceivedVoice = await eventually { host.hasReceived(kind: .voice) }
+        XCTAssertTrue(hostReceivedVoice)
+
+        let leaving = MeshEnvelope(
+            origin: localHello.peerID,
+            previousHop: localHello.peerID,
+            sequence: 2,
+            payload: .leaving
+        )
+        let leavingWasSent = await transport.sendAndWait(leaving)
+        XCTAssertTrue(leavingWasSent)
+        let hostReceivedLeaving = await eventually { host.hasReceived(kind: .leaving) }
+        XCTAssertTrue(hostReceivedLeaving)
+        let failureMessages = await probe.failureMessages
+        XCTAssertTrue(failureMessages.isEmpty, "予期しない通信エラー: \(failureMessages)")
+
+        await transport.stop()
+        try await Task.sleep(for: .milliseconds(100))
+        let packetCountAfterStop = host.receivedPacketCount
+        try await Task.sleep(for: .milliseconds(2_200))
+        XCTAssertEqual(host.receivedPacketCount, packetCountAfterStop)
+        eventTask.cancel()
+        await eventTask.value
+    }
+
+    @MainActor
+    func testLANTransportReconnectsAfterHostStopsResponding() async throws {
+        let groupCode = "135790"
+        let localHello = PeerHello(
+            protocolVersion: MeshEnvelope.protocolVersion,
+            peerID: RidePeerID(),
+            displayName: "iPhone",
+            groupName: "Reconnect",
+            groupCode: groupCode
+        )
+        let firstHost = try FakeAndroidUDPHost(groupCode: groupCode)
+        firstHost.start()
+        defer { firstHost.stop() }
+        let firstHostReady = await eventually { firstHost.isReady }
+        XCTAssertTrue(firstHostReady)
+
+        let transport = WiFiAwareMeshTransport(
+            localHello: localHello,
+            host: "127.0.0.1",
+            inactivityTimeout: 3,
+            waitingTimeout: 2,
+            maintenanceInterval: .milliseconds(100)
+        )
+        let probe = TransportEventProbe()
+        let eventTask = Task {
+            for await event in transport.events {
+                await probe.record(event)
+            }
+        }
+        addTeardownBlock {
+            await transport.stop()
+            eventTask.cancel()
+            await eventTask.value
+        }
+
+        try await transport.start()
+        let initiallyJoined = await eventually { await probe.hostJoinCount >= 1 }
+        XCTAssertTrue(initiallyJoined)
+        let initialFailures = await probe.failureMessages
+        XCTAssertTrue(initialFailures.isEmpty, "予期しない通信エラー: \(initialFailures)")
+
+        firstHost.stop()
+        let detectedOutage = await eventually(timeout: .seconds(6)) {
+            await probe.hasFailure
+        }
+        XCTAssertTrue(detectedOutage, "親機の無応答を検出できません")
+
+        try await Task.sleep(for: .milliseconds(250))
+        let restartedHost = try FakeAndroidUDPHost(groupCode: groupCode)
+        restartedHost.start()
+        defer { restartedHost.stop() }
+        let restartedHostReady = await eventually { restartedHost.isReady }
+        XCTAssertTrue(restartedHostReady)
+        let rejoined = await eventually(timeout: .seconds(6)) { await probe.hostJoinCount >= 2 }
+        XCTAssertTrue(rejoined, "親機の再起動後に再接続できません")
+
+        let failureCountAtRecovery = await probe.failureMessages.count
+        try await Task.sleep(for: .seconds(1))
+        let failureCountAfterRecovery = await probe.failureMessages.count
+        XCTAssertEqual(failureCountAfterRecovery, failureCountAtRecovery, "再接続後も通信エラーが続いています")
+
+        await transport.stop()
+        eventTask.cancel()
+        await eventTask.value
+    }
+}
+
+private actor TransportEventProbe {
+    private(set) var didJoinHost = false
+    private(set) var didReceiveHostVoice = false
+    private(set) var hostJoinCount = 0
+    private(set) var failureMessages: [String] = []
+
+    var hasFailure: Bool { !failureMessages.isEmpty }
+
+    func record(_ event: TransportEvent) {
+        switch event {
+        case .peerJoined(let hello):
+            didJoinHost = hello.displayName == "AndroidHost"
+            if didJoinHost {
+                hostJoinCount += 1
+            }
+        case .envelope(let envelope, _):
+            if case .voice(let frame) = envelope.payload {
+                didReceiveHostVoice = frame.payload == Data([1, 2, 3])
+            }
+        case .failed(let message):
+            failureMessages.append(message)
+        default:
+            break
+        }
+    }
+}
+
+private final class FakeAndroidUDPHost: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "RideTalkTests.FakeAndroidUDPHost")
+    private let lock = NSLock()
+    private let hostHello: PeerHello
+    private var connections: [NWConnection] = []
+    private var receivedKinds: [LANWirePacket.Kind] = []
+    private var ready = false
+    private var sentGreeting = false
+
+    init(groupCode: String) throws {
+        hostHello = PeerHello(
+            protocolVersion: MeshEnvelope.protocolVersion,
+            peerID: RidePeerID(),
+            displayName: "AndroidHost",
+            groupName: "Loopback",
+            groupCode: groupCode
+        )
+        listener = try NWListener(
+            using: .udp,
+            on: NWEndpoint.Port(rawValue: LANWirePacket.port)!
+        )
+    }
+
+    var isReady: Bool {
+        lock.withLock { ready }
+    }
+
+    var receivedPacketCount: Int {
+        lock.withLock { receivedKinds.count }
+    }
+
+    func hasReceived(kind: LANWirePacket.Kind) -> Bool {
+        lock.withLock { receivedKinds.contains(kind) }
+    }
+
+    func start() {
+        listener.stateUpdateHandler = { [weak self] state in
+            guard case .ready = state else { return }
+            self?.markReady()
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.accept(connection)
+        }
+        listener.start(queue: queue)
+    }
+
+    func stop() {
+        listener.cancel()
+        let activeConnections = lock.withLock { () -> [NWConnection] in
+            let result = connections
+            connections.removeAll()
+            return result
+        }
+        activeConnections.forEach { $0.cancel() }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        lock.withLock { connections.append(connection) }
+        connection.start(queue: queue)
+        receiveNext(on: connection)
+    }
+
+    private func markReady() {
+        lock.withLock { ready = true }
+    }
+
+    private func receiveNext(on connection: NWConnection) {
+        connection.receiveMessage { [weak self, weak connection] data, _, _, error in
+            guard let self, let connection, error == nil else { return }
+            if let data, let packet = try? JSONDecoder().decode(LANWirePacket.self, from: data) {
+                self.lock.withLock { self.receivedKinds.append(packet.kind) }
+                if packet.kind == .hello {
+                    self.respondToHello(on: connection)
+                }
+            }
+            self.receiveNext(on: connection)
+        }
+    }
+
+    private func respondToHello(on connection: NWConnection) {
+        send(LANWirePacket(hello: hostHello), on: connection)
+        let shouldSendVoice = lock.withLock { () -> Bool in
+            guard !sentGreeting else { return false }
+            sentGreeting = true
+            return true
+        }
+        guard shouldSendVoice else { return }
+
+        let voice = MeshEnvelope(
+            origin: hostHello.peerID,
+            previousHop: hostHello.peerID,
+            sequence: 1,
+            payload: .voice(
+                EncodedVoiceFrame(
+                    payload: Data([1, 2, 3]),
+                    level: 0.4,
+                    voiceSequence: 1
+                )
+            )
+        )
+        send(LANWirePacket(envelope: voice, localHello: hostHello), on: connection)
+    }
+
+    private func send(_ packet: LANWirePacket, on connection: NWConnection) {
+        guard let data = try? JSONEncoder().encode(packet) else { return }
+        connection.send(content: data, completion: .contentProcessed { _ in })
+    }
+}
+
+private func eventually(
+    timeout: Duration = .seconds(4),
+    condition: @escaping @Sendable () async -> Bool
+) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while clock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    return await condition()
 }

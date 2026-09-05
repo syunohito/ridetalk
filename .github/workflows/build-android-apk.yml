@@ -4,6 +4,11 @@ on:
   push:
     paths:
       - "android/**"
+      - "RideTalk/Core/RideModels.swift"
+      - "RideTalk/Networking/WiFiAwareServices.swift"
+      - "RideTalk/Networking/WiFiAwareMeshTransport.swift"
+      - "RideTalk/Audio/**"
+      - "RideTalkTests/**"
       - ".github/workflows/build-android-apk.yml"
   workflow_dispatch:
 
@@ -65,12 +70,13 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build signed debug APK
+      - name: Lint, test, and build signed debug APK
+        id: android_build
         working-directory: android
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
+          ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
       - name: Enable Android emulator acceleration
         shell: bash
@@ -80,14 +86,29 @@ jobs:
           sudo udevadm trigger --name-match=kvm || true
 
       - name: Test bidirectional UDP relay on Android emulator
+        id: android_instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 36
           arch: x86_64
           target: google_apis
           disk-size: 2048M
           disable-animations: true
           script: cd android && ./gradlew :app:connectedDebugAndroidTest --stacktrace
+
+      - name: Upload Android test diagnostics on failure
+        if: ${{ failure() && (steps.android_build.outcome == 'failure' || steps.android_instrumentation.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RideTalk-Android-test-results-${{ github.run_number }}
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/connected/
+            android/app/build/reports/androidTests/connected/
+            android/app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify APK
         shell: bash

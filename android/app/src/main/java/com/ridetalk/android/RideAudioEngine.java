@@ -36,37 +36,43 @@ final class RideAudioEngine implements Closeable {
         audioManager = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
-    void start(CaptureListener listener) {
+    synchronized void start(CaptureListener listener) {
         if (running) return;
-        int minimum = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-        );
-        int bufferBytes = Math.max(minimum, FRAME_SAMPLES * 2 * 6);
-        recorder = new AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                        .build())
-                .setBufferSizeInBytes(bufferBytes)
-                .build();
-        if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-            recorder.release();
-            recorder = null;
-            throw new IllegalStateException("マイクを初期化できません");
-        }
+        try {
+            int minimum = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+            );
+            int bufferBytes = Math.max(minimum, FRAME_SAMPLES * 2 * 6);
+            recorder = new AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                            .build())
+                    .setBufferSizeInBytes(bufferBytes)
+                    .build();
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("マイクを初期化できません");
+            }
 
-        encoder = new OpusCodec.Encoder();
-        audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-        selectCommunicationDevice();
-        running = true;
-        recorder.startRecording();
-        captureThread = new Thread(() -> captureLoop(listener), "RideTalk-AudioCapture");
-        captureThread.setPriority(Thread.MAX_PRIORITY);
-        captureThread.start();
+            encoder = new OpusCodec.Encoder();
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            selectCommunicationDevice();
+            recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("マイク録音を開始できません");
+            }
+            running = true;
+            captureThread = new Thread(() -> captureLoop(listener), "RideTalk-AudioCapture");
+            captureThread.setPriority(Thread.MAX_PRIORITY);
+            captureThread.start();
+        } catch (RuntimeException | Error error) {
+            releaseResources();
+            throw error;
+        }
     }
 
     private void captureLoop(CaptureListener listener) {
@@ -76,9 +82,12 @@ final class RideAudioEngine implements Closeable {
             while (running && offset < FRAME_SAMPLES) {
                 int count = recorder.read(frame, offset, FRAME_SAMPLES - offset, AudioRecord.READ_BLOCKING);
                 if (count < 0) {
+                    if (!running) return;
+                    running = false;
                     listener.onError("マイク入力エラー: " + count, null);
                     return;
                 }
+                if (count == 0) continue;
                 offset += count;
             }
             if (!running || microphoneMuted) continue;
@@ -94,33 +103,39 @@ final class RideAudioEngine implements Closeable {
                 level = 0;
             }
             byte[] encoded = encoder.encode(frame);
+            if (encoded == null) {
+                running = false;
+                listener.onError("Opus音声を圧縮できません", null);
+                return;
+            }
             // Opus DTX packets are one or two bytes. They carry no useful speech and
             // should not wake the radio or the UI fifty times per second.
             if (encoded != null && encoded.length > 2) listener.onFrame(encoded, level);
         }
     }
 
-    void play(String peerID, long voiceSequence, byte[] opus) {
+    synchronized void play(String peerID, long voiceSequence, byte[] opus) {
         if (!running || opus == null) return;
         PlaybackState state = playback.computeIfAbsent(peerID, ignored -> new PlaybackState());
         state.setVolume(masterVolume * state.peerVolume);
         state.decodeAndPlay(voiceSequence, opus);
     }
 
-    void setMasterVolume(float volume) {
+    synchronized void setMasterVolume(float volume) {
         masterVolume = clamp(volume);
         for (PlaybackState state : playback.values()) {
             state.setVolume(masterVolume * state.peerVolume);
         }
     }
 
-    void setPeerVolume(String peerID, float volume) {
+    synchronized void setPeerVolume(String peerID, float volume) {
+        if (!running) return;
         PlaybackState state = playback.computeIfAbsent(peerID, ignored -> new PlaybackState());
         state.peerVolume = clamp(volume);
         state.setVolume(masterVolume * state.peerVolume);
     }
 
-    void removePeer(String peerID) {
+    synchronized void removePeer(String peerID) {
         PlaybackState state = playback.remove(peerID);
         if (state != null) state.close();
     }
@@ -152,25 +167,32 @@ final class RideAudioEngine implements Closeable {
         } catch (SecurityException ignored) {}
     }
 
-    @Override public void close() {
+    @Override public synchronized void close() {
+        running = false;
+        releaseResources();
+    }
+
+    private void releaseResources() {
         running = false;
         if (recorder != null) {
             try { recorder.stop(); } catch (Exception ignored) {}
         }
-        if (captureThread != null) {
+        if (captureThread != null && captureThread != Thread.currentThread()) {
             try { captureThread.join(500); } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
-            captureThread = null;
         }
+        captureThread = null;
         if (recorder != null) recorder.release();
         recorder = null;
         if (encoder != null) encoder.close();
         encoder = null;
         for (PlaybackState state : playback.values()) state.close();
         playback.clear();
-        if (Build.VERSION.SDK_INT >= 31) audioManager.clearCommunicationDevice();
-        audioManager.setMode(AudioManager.MODE_NORMAL);
+        try {
+            if (Build.VERSION.SDK_INT >= 31) audioManager.clearCommunicationDevice();
+            audioManager.setMode(AudioManager.MODE_NORMAL);
+        } catch (RuntimeException ignored) {}
     }
 
     private static float clamp(float value) {

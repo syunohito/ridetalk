@@ -5,6 +5,7 @@ import android.net.DhcpInfo;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
+import android.os.SystemClock;
 
 import java.io.Closeable;
 import java.net.DatagramPacket;
@@ -15,20 +16,26 @@ import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class UdpRideTransport implements Closeable {
     interface Listener {
         void onPacket(LanPacket packet);
+        void onPeerLost(String peerID);
         void onStatus(String status);
         void onError(String message, Throwable error);
     }
 
     private static final int MAX_DATAGRAM = 1400;
     private static final int MAX_REMOTE_PEERS = 5;
+    private static final long DEFAULT_PEER_TIMEOUT_MILLIS = 7000;
+    private static final long DEFAULT_PRUNE_INTERVAL_MILLIS = 2000;
+    private static final int MAX_PENDING_VOICE_SENDS = 4;
 
     private final Context context;
     private final boolean hostMode;
@@ -38,11 +45,16 @@ final class UdpRideTransport implements Closeable {
     private final String localName;
     private final String configuredHost;
     private final Listener listener;
+    private final long peerTimeoutMillis;
+    private final long pruneIntervalMillis;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final Map<SocketAddress, ClientRecord> clients = new ConcurrentHashMap<>();
+    private final Map<String, ClientRecord> clients = new ConcurrentHashMap<>();
+    private final Map<String, Long> peerLastSeen = new ConcurrentHashMap<>();
     private final NsdManager nsdManager;
     private final WifiManager.MulticastLock multicastLock;
     private final Object sendLock = new Object();
+    private final Object peerLock = new Object();
+    private final AtomicInteger pendingVoiceSends = new AtomicInteger();
 
     private volatile boolean running;
     private volatile DatagramSocket socket;
@@ -51,6 +63,7 @@ final class UdpRideTransport implements Closeable {
     private volatile NsdManager.RegistrationListener registrationListener;
     private volatile boolean reportedGroupMismatch;
     private volatile long lastRelayErrorAt;
+    private volatile long lastReceiveErrorAt;
 
     UdpRideTransport(
             Context context,
@@ -62,6 +75,22 @@ final class UdpRideTransport implements Closeable {
             String configuredHost,
             Listener listener
     ) {
+        this(context, hostMode, groupCode, groupName, localID, localName, configuredHost, listener,
+                DEFAULT_PEER_TIMEOUT_MILLIS, DEFAULT_PRUNE_INTERVAL_MILLIS);
+    }
+
+    UdpRideTransport(
+            Context context,
+            boolean hostMode,
+            String groupCode,
+            String groupName,
+            String localID,
+            String localName,
+            String configuredHost,
+            Listener listener,
+            long peerTimeoutMillis,
+            long pruneIntervalMillis
+    ) {
         this.context = context.getApplicationContext();
         this.hostMode = hostMode;
         this.groupCode = groupCode;
@@ -70,6 +99,8 @@ final class UdpRideTransport implements Closeable {
         this.localName = localName;
         this.configuredHost = configuredHost == null ? "" : configuredHost.trim();
         this.listener = listener;
+        this.peerTimeoutMillis = Math.max(1, peerTimeoutMillis);
+        this.pruneIntervalMillis = Math.max(1, pruneIntervalMillis);
         this.nsdManager = (NsdManager) this.context.getSystemService(Context.NSD_SERVICE);
         WifiManager wifi = (WifiManager) this.context.getSystemService(Context.WIFI_SERVICE);
         multicastLock = wifi.createMulticastLock("RideTalkBonjour");
@@ -104,7 +135,12 @@ final class UdpRideTransport implements Closeable {
                 ? "Android親機を自動探索しています"
                 : "親機へ接続しています: " + configuredHost);
         scheduler.scheduleAtFixedRate(this::sendHello, 0, 2, TimeUnit.SECONDS);
-        scheduler.scheduleAtFixedRate(this::pruneClients, 2, 2, TimeUnit.SECONDS);
+        scheduler.scheduleAtFixedRate(
+                this::prunePeers,
+                pruneIntervalMillis,
+                pruneIntervalMillis,
+                TimeUnit.MILLISECONDS
+        );
     }
 
     void send(LanPacket packet) {
@@ -115,7 +151,23 @@ final class UdpRideTransport implements Closeable {
                 listener.onError("音声パケットが大きすぎます", null);
                 return;
             }
-            executeNetwork(() -> sendEncoded(data));
+            if ("voice".equals(packet.kind)) {
+                int pending = pendingVoiceSends.incrementAndGet();
+                if (pending > MAX_PENDING_VOICE_SENDS) {
+                    pendingVoiceSends.decrementAndGet();
+                    return;
+                }
+                boolean accepted = executeNetwork(() -> {
+                    try {
+                        sendEncoded(data);
+                    } finally {
+                        pendingVoiceSends.decrementAndGet();
+                    }
+                });
+                if (!accepted) pendingVoiceSends.decrementAndGet();
+            } else {
+                executeNetwork(() -> sendEncoded(data));
+            }
         } catch (Exception error) {
             if (running) listener.onError("送信に失敗しました", error);
         }
@@ -155,20 +207,33 @@ final class UdpRideTransport implements Closeable {
                     }
                     if (localID.equals(packet.senderID)) continue;
 
+                    long now = SystemClock.elapsedRealtime();
+                    SocketAddress source = datagram.getSocketAddress();
+                    boolean isNewClient = false;
+                    int participantCount = 0;
+                    synchronized (peerLock) {
+                        if (hostMode) {
+                            ClientRecord existing = clients.get(packet.senderID);
+                            boolean leaving = "leaving".equals(packet.kind);
+                            if (existing == null && !leaving && clients.size() >= MAX_REMOTE_PEERS) continue;
+                            isNewClient = existing == null && !leaving;
+                            if (leaving) clients.remove(packet.senderID);
+                            else clients.put(packet.senderID, new ClientRecord(source, now));
+                            participantCount = clients.size() + 1;
+                        }
+                        if ("leaving".equals(packet.kind)) peerLastSeen.remove(packet.senderID);
+                        else peerLastSeen.put(packet.senderID, now);
+                    }
                     if (hostMode) {
-                        SocketAddress source = datagram.getSocketAddress();
-                        ClientRecord existing = clients.get(source);
-                        if (existing == null && clients.size() >= MAX_REMOTE_PEERS) continue;
-                        clients.put(source, new ClientRecord(packet.senderID, System.currentTimeMillis()));
                         broadcast(datagram.getData(), datagram.getLength(), source);
-                        if (existing == null) {
+                        if (isNewClient) {
                             sendTo(LanPacket.hello(groupCode, groupName, localID, localName), source);
-                            listener.onStatus("接続: " + packet.senderName + "（" + (clients.size() + 1) + "人）");
+                            listener.onStatus("接続: " + packet.senderName + "（" + participantCount + "人）");
                         }
                     }
                     listener.onPacket(packet);
                 } catch (Exception error) {
-                    if (running) listener.onError("受信に失敗しました", error);
+                    if (running) reportReceiveError(error);
                 }
             }
         }, hostMode ? "RideTalk-UDP-Host" : "RideTalk-UDP-Client");
@@ -216,7 +281,8 @@ final class UdpRideTransport implements Closeable {
     private void broadcast(byte[] data, int length, SocketAddress excluded) {
         DatagramSocket activeSocket = socket;
         if (activeSocket == null) return;
-        for (SocketAddress address : new ArrayList<>(clients.keySet())) {
+        for (ClientRecord client : new ArrayList<>(clients.values())) {
+            SocketAddress address = client.address;
             if (address.equals(excluded)) continue;
             try {
                 sendDatagram(activeSocket, data, length, address);
@@ -246,10 +312,29 @@ final class UdpRideTransport implements Closeable {
         listener.onError("音声中継に失敗しました（" + detail + "）", null);
     }
 
-    private void pruneClients() {
-        if (!hostMode) return;
-        long cutoff = System.currentTimeMillis() - 7000;
-        clients.entrySet().removeIf(entry -> entry.getValue().lastSeen < cutoff);
+    private void reportReceiveError(Exception error) {
+        long now = System.currentTimeMillis();
+        if (now - lastReceiveErrorAt < 5000) return;
+        lastReceiveErrorAt = now;
+        String detail = error.getMessage();
+        if (detail == null || detail.isEmpty()) detail = error.getClass().getSimpleName();
+        listener.onError("受信に失敗しました（" + detail + "）", null);
+    }
+
+    private void prunePeers() {
+        long cutoff = SystemClock.elapsedRealtime() - peerTimeoutMillis;
+        ArrayList<String> expired = new ArrayList<>();
+        synchronized (peerLock) {
+            for (Map.Entry<String, Long> entry : peerLastSeen.entrySet()) {
+                Long seen = entry.getValue();
+                if (seen != null && seen < cutoff) expired.add(entry.getKey());
+            }
+            for (String peerID : expired) {
+                peerLastSeen.remove(peerID);
+                clients.remove(peerID);
+            }
+        }
+        for (String peerID : expired) listener.onPeerLost(peerID);
     }
 
     static String currentGateway(Context context) {
@@ -296,7 +381,7 @@ final class UdpRideTransport implements Closeable {
             @Override public void onStopDiscoveryFailed(String type, int code) {}
             @Override public void onServiceLost(NsdServiceInfo info) {}
             @Override public void onServiceFound(NsdServiceInfo info) {
-                if (!info.getServiceName().equals("RideTalk-" + groupCode)) return;
+                if (!info.getServiceName().startsWith("RideTalk-" + groupCode)) return;
                 nsdManager.resolveService(info, new NsdManager.ResolveListener() {
                     @Override public void onResolveFailed(NsdServiceInfo serviceInfo, int code) {
                         listener.onError("親機アドレスを取得できません: " + code, null);
@@ -318,12 +403,42 @@ final class UdpRideTransport implements Closeable {
         }
     }
 
-    private void executeNetwork(Runnable work) {
-        if (!running) return;
+    private boolean executeNetwork(Runnable work) {
+        if (!running) return false;
         try {
             scheduler.execute(work);
+            return true;
         } catch (RejectedExecutionException ignored) {
             // The call was stopped while an asynchronous NSD callback was arriving.
+            return false;
+        }
+    }
+
+    void closeGracefully(LanPacket finalPacket) {
+        if (!running || finalPacket == null) {
+            close();
+            return;
+        }
+        CountDownLatch sent = new CountDownLatch(1);
+        try {
+            byte[] data = finalPacket.encode();
+            boolean accepted = executeNetwork(() -> {
+                try {
+                    sendEncoded(data);
+                } finally {
+                    sent.countDown();
+                }
+            });
+            if (!accepted) sent.countDown();
+            try {
+                sent.await(300, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        } catch (Exception error) {
+            if (running) listener.onError("退出通知を送信できません", error);
+        } finally {
+            close();
         }
     }
 
@@ -338,16 +453,19 @@ final class UdpRideTransport implements Closeable {
         DatagramSocket activeSocket = socket;
         socket = null;
         if (activeSocket != null) activeSocket.close();
-        clients.clear();
+        synchronized (peerLock) {
+            clients.clear();
+            peerLastSeen.clear();
+        }
         if (multicastLock.isHeld()) multicastLock.release();
     }
 
     private static final class ClientRecord {
-        final String peerID;
+        final SocketAddress address;
         final long lastSeen;
 
-        ClientRecord(String peerID, long lastSeen) {
-            this.peerID = peerID;
+        ClientRecord(SocketAddress address, long lastSeen) {
+            this.address = address;
             this.lastSeen = lastSeen;
         }
     }

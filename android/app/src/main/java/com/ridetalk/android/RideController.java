@@ -137,6 +137,7 @@ final class RideController implements Closeable {
                     hostAddress,
                     new UdpRideTransport.Listener() {
                         @Override public void onPacket(LanPacket packet) { handlePacket(packet); }
+                        @Override public void onPeerLost(String peerID) { handlePeerLost(peerID); }
                         @Override public void onStatus(String status) { notifyStatus(status); }
                         @Override public void onError(String message, Throwable error) {
                             notifyError(error == null ? message : message + ": " + describeError(error));
@@ -147,6 +148,8 @@ final class RideController implements Closeable {
             transport = nextTransport;
 
             RideAudioEngine nextAudio = new RideAudioEngine(context);
+            audio = nextAudio;
+            running = true;
             nextAudio.start(new RideAudioEngine.CaptureListener() {
                 @Override public void onFrame(byte[] opus, float level) {
                     UdpRideTransport active = transport;
@@ -160,15 +163,19 @@ final class RideController implements Closeable {
                 }
 
                 @Override public void onError(String message, Throwable error) {
-                    notifyError(message);
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (audio != nextAudio) return;
+                        stop();
+                        notifyError(message);
+                    });
                 }
             });
-            audio = nextAudio;
-            running = true;
+            if (!running || audio != nextAudio) return;
             notifyStatus(hostMode ? "親機として通話中" : "親機を探索して通話を開始しています");
-        } catch (Exception error) {
-            notifyError("通話を開始できません: " + error.getMessage());
+        } catch (Exception | LinkageError error) {
+            String message = "通話を開始できません: " + describeError(error);
             stop();
+            notifyError(message);
         }
     }
 
@@ -212,6 +219,13 @@ final class RideController implements Closeable {
             lastPeerNotificationAt.set(now);
             notifyPeers();
         }
+    }
+
+    private void handlePeerLost(String peerID) {
+        MutablePeer removed = peers.remove(peerID);
+        RideAudioEngine activeAudio = audio;
+        if (activeAudio != null) activeAudio.removePeer(peerID);
+        if (removed != null) notifyPeers();
     }
 
     void setMasterVolume(float volume) {
@@ -259,17 +273,17 @@ final class RideController implements Closeable {
     }
 
     void stop() {
+        running = false;
         UdpRideTransport activeTransport = transport;
-        if (activeTransport != null) {
-            activeTransport.send(LanPacket.leaving(
-                    groupCode, groupName, localID, localName, packetSequence.incrementAndGet()
-            ));
-            activeTransport.close();
-        }
         transport = null;
         RideAudioEngine activeAudio = audio;
-        if (activeAudio != null) activeAudio.close();
         audio = null;
+        if (activeAudio != null) activeAudio.close();
+        if (activeTransport != null) {
+            activeTransport.closeGracefully(LanPacket.leaving(
+                    groupCode, groupName, localID, localName, packetSequence.incrementAndGet()
+            ));
+        }
         HotspotController activeHotspot = hotspot;
         if (activeHotspot != null) activeHotspot.close();
         hotspot = null;

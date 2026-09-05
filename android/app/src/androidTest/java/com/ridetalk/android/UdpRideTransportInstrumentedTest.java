@@ -7,14 +7,14 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
-import android.os.NetworkOnMainThreadException;
-
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -115,6 +115,158 @@ public final class UdpRideTransportInstrumentedTest {
         }
     }
 
+    @Test public void hostRelaysBetweenTwoClientsAndExpiresAbruptDeparture() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String hostID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        String clientAID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+        String clientBID = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+        byte[] clientAAudio = new byte[] {31, 32, 33, 34};
+        Set<String> clientsSeenByHost = ConcurrentHashMap.newKeySet();
+        CountDownLatch hostSawBothClients = new CountDownLatch(2);
+        CountDownLatch clientBReceivedRelayedVoice = new CountDownLatch(1);
+        CountDownLatch clientBReceivedLeaving = new CountDownLatch(1);
+        CountDownLatch hostExpiredClientB = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        UdpRideTransport host = new UdpRideTransport(
+                context, true, "234567", "三台中継テスト", hostID, "親機", "",
+                new UdpRideTransport.Listener() {
+                    @Override public void onPacket(LanPacket packet) {
+                        if ("hello".equals(packet.kind)
+                                && (clientAID.equals(packet.senderID) || clientBID.equals(packet.senderID))
+                                && clientsSeenByHost.add(packet.senderID)) {
+                            hostSawBothClients.countDown();
+                        }
+                    }
+
+                    @Override public void onPeerLost(String peerID) {
+                        if (clientBID.equals(peerID)) hostExpiredClientB.countDown();
+                    }
+
+                    @Override public void onStatus(String status) {}
+
+                    @Override public void onError(String message, Throwable error) {
+                        recordUnexpectedError(message, error, failure);
+                    }
+                },
+                3000,
+                250
+        );
+        UdpRideTransport clientA = new UdpRideTransport(
+                context, false, "234567", "三台中継テスト", clientAID, "子機A", "127.0.0.1",
+                quietListener(failure)
+        );
+        UdpRideTransport clientB = new UdpRideTransport(
+                context, false, "234567", "三台中継テスト", clientBID, "子機B", "127.0.0.1",
+                new UdpRideTransport.Listener() {
+                    @Override public void onPacket(LanPacket packet) {
+                        if (!clientAID.equals(packet.senderID)) return;
+                        try {
+                            if ("voice".equals(packet.kind)) {
+                                assertArrayEquals(clientAAudio, packet.audio);
+                                clientBReceivedRelayedVoice.countDown();
+                            } else if ("leaving".equals(packet.kind)) {
+                                clientBReceivedLeaving.countDown();
+                            }
+                        } catch (Throwable error) {
+                            failure.compareAndSet(null, error);
+                        }
+                    }
+
+                    @Override public void onPeerLost(String peerID) {}
+
+                    @Override public void onStatus(String status) {}
+
+                    @Override public void onError(String message, Throwable error) {
+                        recordUnexpectedError(message, error, failure);
+                    }
+                }
+        );
+
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                host.start();
+                clientA.start();
+                clientB.start();
+            });
+            assertTrue("親機が2台の子機を認識できません", hostSawBothClients.await(8, TimeUnit.SECONDS));
+            assertNull("3台開始時に例外が発生しました", failure.get());
+
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> clientA.send(LanPacket.voice(
+                    "234567", "三台中継テスト", clientAID, "子機A", 1, 1, 0.5f, clientAAudio
+            )));
+            assertTrue("子機Aの音声が子機Bへ中継されません",
+                    clientBReceivedRelayedVoice.await(5, TimeUnit.SECONDS));
+
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> clientA.closeGracefully(
+                    LanPacket.leaving("234567", "三台中継テスト", clientAID, "子機A", 2)
+            ));
+            assertTrue("graceful shutdownの退出通知が他の子機へ届きません",
+                    clientBReceivedLeaving.await(5, TimeUnit.SECONDS));
+
+            clientB.close();
+            assertTrue("突然切断した子機がtimeout後も親機から削除されません",
+                    hostExpiredClientB.await(5, TimeUnit.SECONDS));
+            assertNull("中継・退出・timeout処理で例外が発生しました", failure.get());
+        } finally {
+            clientB.close();
+            clientA.close();
+            host.close();
+        }
+    }
+
+    @Test public void reconnectingSenderDoesNotConsumeTwoOfFiveClientSlots() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String[] clientIDs = {
+                "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "99999999-9999-9999-9999-999999999999",
+                "88888888-8888-8888-8888-888888888888"
+        };
+        Set<String> uniqueClients = ConcurrentHashMap.newKeySet();
+        CountDownLatch hostSawFiveUniqueClients = new CountDownLatch(5);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        UdpRideTransport host = new UdpRideTransport(
+                context, true, "345678", "再接続テスト",
+                "77777777-7777-7777-7777-777777777777", "親機", "",
+                new UdpRideTransport.Listener() {
+                    @Override public void onPacket(LanPacket packet) {
+                        if ("hello".equals(packet.kind) && uniqueClients.add(packet.senderID)) {
+                            hostSawFiveUniqueClients.countDown();
+                        }
+                    }
+                    @Override public void onPeerLost(String peerID) {}
+                    @Override public void onStatus(String status) {}
+                    @Override public void onError(String message, Throwable error) {
+                        recordUnexpectedError(message, error, failure);
+                    }
+                }
+        );
+        UdpRideTransport[] clients = new UdpRideTransport[clientIDs.length];
+        for (int index = 0; index < clientIDs.length; index++) {
+            clients[index] = new UdpRideTransport(
+                    context, false, "345678", "再接続テスト",
+                    clientIDs[index], "子機" + index, "127.0.0.1", quietListener(failure)
+            );
+        }
+
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                host.start();
+                for (UdpRideTransport client : clients) client.start();
+            });
+            assertTrue("同一senderIDの再接続が枠を二重消費しました",
+                    hostSawFiveUniqueClients.await(8, TimeUnit.SECONDS));
+            assertEquals("親機が保持する一意な子機数が不正です", 5, uniqueClients.size());
+            assertNull("5台接続・再接続処理で例外が発生しました", failure.get());
+        } finally {
+            for (UdpRideTransport client : clients) client.close();
+            host.close();
+        }
+    }
+
     private static UdpRideTransport.Listener listener(
             String expectedSender,
             byte[] expectedAudio,
@@ -136,12 +288,37 @@ public final class UdpRideTransportInstrumentedTest {
                 }
             }
 
+            @Override public void onPeerLost(String peerID) {}
+
             @Override public void onStatus(String status) {}
 
             @Override public void onError(String message, Throwable error) {
-                Throwable cause = error == null ? new AssertionError(message) : error;
-                if (cause instanceof NetworkOnMainThreadException) failure.compareAndSet(null, cause);
+                recordUnexpectedError(message, error, failure);
             }
         };
+    }
+
+    private static UdpRideTransport.Listener quietListener(AtomicReference<Throwable> failure) {
+        return new UdpRideTransport.Listener() {
+            @Override public void onPacket(LanPacket packet) {}
+            @Override public void onPeerLost(String peerID) {}
+            @Override public void onStatus(String status) {}
+            @Override public void onError(String message, Throwable error) {
+                recordUnexpectedError(message, error, failure);
+            }
+        };
+    }
+
+    private static void recordUnexpectedError(
+            String message,
+            Throwable error,
+            AtomicReference<Throwable> failure
+    ) {
+        // NSD publication is irrelevant to loopback tests and can briefly collide
+        // with a service being unregistered by a preceding test.
+        if (message != null && message.startsWith("親機の自動検出を開始できません")) return;
+        AssertionError assertion = new AssertionError(message == null ? "transport error" : message);
+        if (error != null) assertion.initCause(error);
+        failure.compareAndSet(null, assertion);
     }
 }

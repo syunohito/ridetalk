@@ -45,7 +45,10 @@ final class RideAppModel: ObservableObject {
     private let audioEngine = RideAudioEngine()
     private var transport: WiFiAwareMeshTransport?
     private var eventTask: Task<Void, Never>?
+    private var voiceTask: Task<Void, Never>?
+    private var voiceContinuation: AsyncStream<EncodedVoiceFrame>.Continuation?
     private var speakingResetTasks: [RidePeerID: Task<Void, Never>] = [:]
+    private var lastSpeakingActivity: [RidePeerID: Date] = [:]
 
     private static let groupsKey = "RideTalk.groups"
     private static let selectedGroupCodeKey = "RideTalk.selectedGroupCode"
@@ -243,13 +246,6 @@ final class RideAppModel: ObservableObject {
                 throw RideAppError.microphonePermissionDenied
             }
 
-            try audioEngine.start { [weak self] frame in
-                Task { @MainActor [weak self] in
-                    await self?.broadcast(payload: .voice(frame))
-                }
-            }
-            audioRoute = audioEngine.currentRouteDescription
-
             let hello = PeerHello(
                 protocolVersion: MeshEnvelope.protocolVersion,
                 peerID: localPeerID,
@@ -262,6 +258,20 @@ final class RideAppModel: ObservableObject {
                 host: lanHostAddress
             )
             self.transport = transport
+            let voiceStream = AsyncStream.makeStream(of: EncodedVoiceFrame.self, bufferingPolicy: .bufferingNewest(4))
+            voiceContinuation = voiceStream.continuation
+            voiceTask = Task.detached {
+                for await frame in voiceStream.stream {
+                    guard !Task.isCancelled else { break }
+                    let envelope = MeshEnvelope(
+                        origin: hello.peerID, previousHop: hello.peerID,
+                        sequence: UInt64(frame.voiceSequence), payload: .voice(frame)
+                    )
+                    await transport.send(envelope)
+                }
+            }
+            try audioEngine.start { frame in voiceStream.continuation.yield(frame) }
+            audioRoute = audioEngine.currentRouteDescription
             eventTask = Task { [weak self] in
                 for await event in transport.events {
                     guard !Task.isCancelled else { break }
@@ -275,6 +285,14 @@ final class RideAppModel: ObservableObject {
             appendLog("オフライン通話を開始しました")
         } catch {
             audioEngine.stop()
+            voiceContinuation?.finish()
+            voiceContinuation = nil
+            voiceTask?.cancel()
+            voiceTask = nil
+            eventTask?.cancel()
+            eventTask = nil
+            await transport?.stop()
+            transport = nil
             state = .failed(error.localizedDescription)
             statusText = error.localizedDescription
             appendLog("開始エラー: \(error.localizedDescription)")
@@ -283,14 +301,23 @@ final class RideAppModel: ObservableObject {
 
     func stopRide() async {
         guard isActive || transport != nil else { return }
-        await broadcast(payload: .leaving)
+        audioEngine.stop()
+        voiceContinuation?.finish()
+        voiceContinuation = nil
+        voiceTask?.cancel()
+        await voiceTask?.value
+        voiceTask = nil
+        if let transport {
+            let leaving = router.makeLocalEnvelope(payload: .leaving)
+            _ = await transport.sendAndWait(leaving)
+        }
         eventTask?.cancel()
         eventTask = nil
         await transport?.stop()
         transport = nil
-        audioEngine.stop()
         speakingResetTasks.values.forEach { $0.cancel() }
         speakingResetTasks.removeAll()
+        lastSpeakingActivity.removeAll()
         peers.removeAll()
         mutedPeerIDs.removeAll()
         isMuted = false
@@ -316,13 +343,15 @@ final class RideAppModel: ObservableObject {
             state = .riding
             statusText = "\(peers.count + 1)人で接続中"
             appendLog("\(hello.displayName)が接続しました")
-            await announceKnownPeers()
 
         case .peerLeft(let peerID):
             if let peer = peers.first(where: { $0.id == peerID }) {
                 appendLog("\(peer.displayName)とのリンクが切れました")
             }
             audioEngine.removePeer(peerID)
+            speakingResetTasks[peerID]?.cancel()
+            speakingResetTasks.removeValue(forKey: peerID)
+            lastSpeakingActivity.removeValue(forKey: peerID)
             peers.removeAll { $0.id == peerID }
             state = peers.isEmpty ? .degraded : .riding
             statusText = peers.isEmpty ? "ほかの端末を探索中" : "\(peers.count + 1)人で接続中"
@@ -435,45 +464,6 @@ final class RideAppModel: ObservableObject {
         }
     }
 
-    private func announceKnownPeers() async {
-        let localHello = PeerHello(
-            protocolVersion: MeshEnvelope.protocolVersion,
-            peerID: localPeerID,
-            displayName: displayName,
-            groupName: selectedGroup?.name ?? "グループ",
-            groupCode: selectedGroupCode ?? ""
-        )
-        await broadcast(
-            payload: .presence(
-                PeerPresence(hello: localHello, linksFromAnnouncer: 0)
-            )
-        )
-
-        for peer in peers where peer.id != localPeerID {
-            let hello = PeerHello(
-                protocolVersion: MeshEnvelope.protocolVersion,
-                peerID: peer.id,
-                displayName: peer.displayName,
-                groupName: selectedGroup?.name ?? "グループ",
-                groupCode: selectedGroupCode ?? ""
-            )
-            let links: UInt8
-            switch peer.connection {
-            case .direct:
-                links = 1
-            case .relayed(let hops):
-                links = UInt8(clamping: hops)
-            case .connecting, .disconnected:
-                continue
-            }
-            await broadcast(
-                payload: .presence(
-                    PeerPresence(hello: hello, linksFromAnnouncer: links)
-                )
-            )
-        }
-    }
-
     private func touch(_ peerID: RidePeerID) {
         guard let index = peers.firstIndex(where: { $0.id == peerID }) else { return }
         peers[index].lastSeen = Date()
@@ -482,15 +472,25 @@ final class RideAppModel: ObservableObject {
     private func markSpeaking(_ peerID: RidePeerID, level: Float) {
         guard level > 0.025,
               let index = peers.firstIndex(where: { $0.id == peerID }) else { return }
-        peers[index].isSpeaking = true
-        peers[index].lastSeen = Date()
-        speakingResetTasks[peerID]?.cancel()
+        lastSpeakingActivity[peerID] = Date()
+        if !peers[index].isSpeaking {
+            peers[index].isSpeaking = true
+        }
+        guard speakingResetTasks[peerID] == nil else { return }
         speakingResetTasks[peerID] = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled,
-                  let self,
-                  let index = self.peers.firstIndex(where: { $0.id == peerID }) else { return }
-            self.peers[index].isSpeaking = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self else { return }
+                guard let lastActivity = self.lastSpeakingActivity[peerID],
+                      Date().timeIntervalSince(lastActivity) < 0.25 else {
+                    if let index = self.peers.firstIndex(where: { $0.id == peerID }) {
+                        self.peers[index].isSpeaking = false
+                    }
+                    self.lastSpeakingActivity.removeValue(forKey: peerID)
+                    self.speakingResetTasks.removeValue(forKey: peerID)
+                    return
+                }
+            }
         }
     }
 

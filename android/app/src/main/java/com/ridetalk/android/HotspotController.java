@@ -40,13 +40,16 @@ final class HotspotController implements Closeable {
 
     private final WifiManager wifiManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private WifiManager.LocalOnlyHotspotReservation reservation;
+    private volatile WifiManager.LocalOnlyHotspotReservation reservation;
+    private volatile Runnable pendingStartedCallback;
+    private volatile boolean closed;
 
     HotspotController(Context context) {
         wifiManager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
     }
 
     void start(Callback callback) {
+        closed = false;
         if (reservation != null) {
             callback.onFailed("親機はすでに動作しています");
             return;
@@ -54,22 +57,33 @@ final class HotspotController implements Closeable {
         try {
             wifiManager.startLocalOnlyHotspot(new WifiManager.LocalOnlyHotspotCallback() {
                 @Override public void onStarted(WifiManager.LocalOnlyHotspotReservation value) {
+                    if (closed) {
+                        value.close();
+                        return;
+                    }
                     reservation = value;
                     SoftApConfiguration config = value.getSoftApConfiguration();
-                    mainHandler.postDelayed(() -> callback.onStarted(new HotspotInfo(
-                            config.getSsid() == null ? "RideTalk" : config.getSsid(),
-                            config.getPassphrase() == null ? "" : config.getPassphrase(),
-                            findHotspotAddress()
-                    )), 1200);
+                    pendingStartedCallback = () -> {
+                        pendingStartedCallback = null;
+                        if (closed || reservation != value) return;
+                        callback.onStarted(new HotspotInfo(
+                                config.getSsid() == null ? "RideTalk" : config.getSsid(),
+                                config.getPassphrase() == null ? "" : config.getPassphrase(),
+                                findHotspotAddress()
+                        ));
+                    };
+                    mainHandler.postDelayed(pendingStartedCallback, 1200);
                 }
 
                 @Override public void onStopped() {
+                    cancelPendingStartedCallback();
                     reservation = null;
                 }
 
                 @Override public void onFailed(int reason) {
+                    cancelPendingStartedCallback();
                     reservation = null;
-                    callback.onFailed("ローカルWi-Fiを開始できません（" + reason + "）");
+                    if (!closed) callback.onFailed("ローカルWi-Fiを開始できません（" + reason + "）");
                 }
             }, mainHandler);
         } catch (SecurityException error) {
@@ -96,7 +110,16 @@ final class HotspotController implements Closeable {
     }
 
     @Override public void close() {
-        if (reservation != null) reservation.close();
+        closed = true;
+        cancelPendingStartedCallback();
+        WifiManager.LocalOnlyHotspotReservation active = reservation;
         reservation = null;
+        if (active != null) active.close();
+    }
+
+    private void cancelPendingStartedCallback() {
+        Runnable pending = pendingStartedCallback;
+        pendingStartedCallback = null;
+        if (pending != null) mainHandler.removeCallbacks(pending);
     }
 }
