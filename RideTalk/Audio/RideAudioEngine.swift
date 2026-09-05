@@ -94,6 +94,7 @@ final class RideAudioEngine: @unchecked Sendable {
         engine.prepare()
         try engine.start()
         playbackQueue.sync {
+            isPlaybackMuted = false
             acceptingPlayback = true
         }
         isRunning = true
@@ -130,7 +131,7 @@ final class RideAudioEngine: @unchecked Sendable {
             voiceDecoders.removeAll()
             lastVoiceSequences.removeAll()
             scheduledPlaybackFrames.removeAll()
-            playbackGenerations.removeAll()
+            playbackGenerations = playbackGenerations.mapValues { $0 &+ 1 }
         }
 
         isRunning = false

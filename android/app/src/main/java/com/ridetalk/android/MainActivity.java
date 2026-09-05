@@ -216,7 +216,10 @@ public final class MainActivity extends Activity implements RideController.Liste
         if (Build.VERSION.SDK_INT >= 33) {
             addMissing(missing, Manifest.permission.NEARBY_WIFI_DEVICES);
             addMissing(missing, Manifest.permission.POST_NOTIFICATIONS);
-        } else addMissing(missing, Manifest.permission.ACCESS_FINE_LOCATION);
+        } else {
+            addMissing(missing, Manifest.permission.ACCESS_FINE_LOCATION);
+            addMissing(missing, Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
         if (Build.VERSION.SDK_INT >= 31) addMissing(missing, Manifest.permission.BLUETOOTH_CONNECT);
         if (missing.isEmpty()) {
             action.run();

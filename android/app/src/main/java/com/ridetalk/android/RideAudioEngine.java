@@ -24,6 +24,7 @@ final class RideAudioEngine implements Closeable {
     private static final int FRAME_SAMPLES = 320;
 
     private final AudioManager audioManager;
+    private final Context context;
     private final Map<String, PlaybackState> playback = new ConcurrentHashMap<>();
     private volatile boolean running;
     private volatile boolean microphoneMuted;
@@ -33,11 +34,16 @@ final class RideAudioEngine implements Closeable {
     private Thread captureThread;
 
     RideAudioEngine(Context context) {
+        this.context = context.getApplicationContext();
         audioManager = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
     synchronized void start(CaptureListener listener) {
         if (running) return;
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("マイク権限がありません");
+        }
         try {
             int minimum = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
@@ -201,11 +207,12 @@ final class RideAudioEngine implements Closeable {
 
     private static final class PlaybackState implements Closeable {
         final OpusCodec.Decoder decoder = new OpusCodec.Decoder();
-        final AudioTrack track;
+        AudioTrack track;
         volatile float peerVolume = 1f;
         Long lastSequence;
 
         PlaybackState() {
+            try {
             int minimum = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_OUT_MONO,
@@ -226,6 +233,11 @@ final class RideAudioEngine implements Closeable {
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build();
             track.play();
+            } catch (RuntimeException | Error error) {
+                if (track != null) track.release();
+                decoder.close();
+                throw error;
+            }
         }
 
         synchronized void decodeAndPlay(long sequence, byte[] packet) {

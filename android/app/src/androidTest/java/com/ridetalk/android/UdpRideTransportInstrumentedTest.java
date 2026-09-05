@@ -21,6 +21,41 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class UdpRideTransportInstrumentedTest {
+    @Test public void audioEngineCanStartPlayAndStopRepeatedly() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(
+                context.getPackageName(), android.Manifest.permission.RECORD_AUDIO);
+        assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
+                context.checkSelfPermission(android.Manifest.permission.MODIFY_AUDIO_SETTINGS));
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        short[] pcm = new short[320];
+        for (int i = 0; i < pcm.length; i++) pcm[i] = (short) (12000 * Math.sin(i * 0.17));
+        try (OpusCodec.Encoder encoder = new OpusCodec.Encoder()) {
+            byte[] opus = encoder.encode(pcm);
+            assertNotNull(opus);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try (RideAudioEngine engine = new RideAudioEngine(context)) {
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> engine.start(
+                            new RideAudioEngine.CaptureListener() {
+                                @Override public void onFrame(byte[] bytes, float level) {}
+                                @Override public void onError(String message, Throwable error) {
+                                    failure.compareAndSet(null, new AssertionError(message, error));
+                                }
+                            }));
+                    for (int peer = 0; peer < 5; peer++) {
+                        String id = "audio-test-" + peer;
+                        engine.play(id, 1, opus);
+                        engine.setPeerVolume(id, 0.5f);
+                        engine.play(id, 3, opus);
+                        engine.removePeer(id);
+                    }
+                    engine.setMicrophoneMuted(true);
+                }
+            }
+        }
+        assertNull("音声開始・再生・停止でエラーが発生しました", failure.get());
+    }
+
     @Test public void nativeOpusRoundTripKeepsTwentyMillisecondFrame() {
         short[] pcm = new short[320];
         for (int index = 0; index < pcm.length; index++) {
