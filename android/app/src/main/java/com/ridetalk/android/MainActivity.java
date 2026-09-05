@@ -56,9 +56,14 @@ public final class MainActivity extends Activity implements RideController.Liste
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences("ridetalk", Context.MODE_PRIVATE);
         controller = RideController.get(this);
-        controller.setListener(this);
         setContentView(buildContent());
+        controller.setListener(this);
         updateGroupQr();
+    }
+
+    @Override protected void onDestroy() {
+        if (controller != null) controller.removeListener(this);
+        super.onDestroy();
     }
 
     private View buildContent() {

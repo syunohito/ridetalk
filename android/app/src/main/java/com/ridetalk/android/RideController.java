@@ -78,6 +78,10 @@ final class RideController implements Closeable {
         notifyPeers();
     }
 
+    void removeListener(Listener value) {
+        if (listener == value) listener = null;
+    }
+
     boolean isRunning() { return running; }
 
     void startHost(String name, String groupName, String groupCode) {
@@ -109,7 +113,7 @@ final class RideController implements Closeable {
     }
 
     void startClient(String name, String groupName, String groupCode, String hostAddress) {
-        if (running) {
+        if (running || hotspot != null) {
             notifyStatus("すでに通話中です。切り替える場合は先に停止してください");
             return;
         }

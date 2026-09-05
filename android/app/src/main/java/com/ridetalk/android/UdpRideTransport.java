@@ -134,8 +134,8 @@ final class UdpRideTransport implements Closeable {
         if (!hostMode) listener.onStatus(configuredHost.isEmpty()
                 ? "Android親機を自動探索しています"
                 : "親機へ接続しています: " + configuredHost);
-        scheduler.scheduleAtFixedRate(this::sendHello, 0, 2, TimeUnit.SECONDS);
-        scheduler.scheduleAtFixedRate(
+        scheduler.scheduleWithFixedDelay(this::sendHello, 0, 2, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(
                 this::prunePeers,
                 pruneIntervalMillis,
                 pruneIntervalMillis,
