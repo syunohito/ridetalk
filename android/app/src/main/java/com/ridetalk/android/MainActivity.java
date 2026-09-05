@@ -159,6 +159,9 @@ public final class MainActivity extends Activity implements RideController.Liste
         root.addView(wifiQrView, new LinearLayout.LayoutParams(-1, dp(250)));
 
         LinearLayout audioCard = card();
+        Button output = button("音声出力を選択", CYAN);
+        output.setOnClickListener(view -> showAudioOutputs());
+        audioCard.addView(output);
         audioCard.addView(label("全体音量"));
         SeekBar master = new SeekBar(this);
         master.setMax(100);
@@ -181,6 +184,43 @@ public final class MainActivity extends Activity implements RideController.Liste
         TextView safety = text("ペアリング・Wi-Fi接続・音声確認は必ず停車中に行ってください。走行中は操作しないでください。", 13, Color.rgb(244, 174, 74));
         root.addView(safety, margins(0, 24, 0, 0));
         return scroll;
+    }
+
+    private void showAudioOutputs() {
+        if (!controller.isRunning()) {
+            onError("通話を開始してから音声出力を選択してください");
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 31) {
+            onError("音声出力の手動選択はAndroid 12以降に対応しています");
+            return;
+        }
+        android.media.AudioManager manager = getSystemService(android.media.AudioManager.class);
+        try {
+            List<android.media.AudioDeviceInfo> devices = manager.getAvailableCommunicationDevices();
+            android.media.AudioDeviceInfo current = manager.getCommunicationDevice();
+            String[] names = new String[devices.size() + 1];
+            names[0] = "自動（ヘッドセット優先）";
+            for (int i = 0; i < devices.size(); i++) {
+                android.media.AudioDeviceInfo device = devices.get(i);
+                String name = device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                        ? "受話口" : device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        ? "スピーカー" : device.getProductName().toString();
+                names[i + 1] = name + (current != null && current.getId() == device.getId() ? "（使用中）" : "");
+            }
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("通話の音声出力")
+                    .setItems(names, (dialog, index) -> {
+                        int id = index == 0 ? -1 : devices.get(index - 1).getId();
+                        if (controller.selectAudioOutput(id)) {
+                            Toast.makeText(this, "出力先の切り替えを要求しました", Toast.LENGTH_SHORT).show();
+                        } else onError("切り替えできません。ヘッドセットの通話接続と権限を確認してください");
+                    })
+                    .setNegativeButton("閉じる", null)
+                    .show();
+        } catch (SecurityException error) {
+            onError("Bluetoothの付近のデバイス権限を許可してください");
+        }
     }
 
     private void updateGroupQr() {

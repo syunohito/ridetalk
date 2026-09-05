@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 import android.content.Context;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -50,10 +51,56 @@ public final class UdpRideTransportInstrumentedTest {
                         engine.removePeer(id);
                     }
                     engine.setMicrophoneMuted(true);
+                    android.media.AudioManager manager = context.getSystemService(android.media.AudioManager.class);
+                    for (android.media.AudioDeviceInfo device : manager.getAvailableCommunicationDevices()) {
+                        if (device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                                || device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                            assertTrue("内蔵出力への切り替えが拒否されました", engine.selectOutput(device.getId()));
+                        }
+                    }
+                    assertFalse("存在しない出力先が選択されました", engine.selectOutput(Integer.MAX_VALUE));
+                    assertTrue(engine.selectOutput(-1));
                 }
             }
         }
         assertNull("音声開始・再生・停止でエラーが発生しました", failure.get());
+    }
+
+    @Test public void clientRejectsItsOwnVoiceEvenWithUppercaseSenderID() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String localID = "abcdefab-abcd-abcd-abcd-abcdefabcdef";
+        java.util.concurrent.atomic.AtomicInteger received = new java.util.concurrent.atomic.AtomicInteger();
+        CountDownLatch remoteReceived = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try (java.net.DatagramSocket fakeHost = new java.net.DatagramSocket(LanPacket.PORT)) {
+            fakeHost.setSoTimeout(5000);
+            UdpRideTransport client = new UdpRideTransport(context, false, "123456", "Echo", localID,
+                    "Self", "127.0.0.1", new UdpRideTransport.Listener() {
+                        @Override public void onPacket(LanPacket packet) {
+                            received.incrementAndGet();
+                            if (!localID.equalsIgnoreCase(packet.senderID)) remoteReceived.countDown();
+                        }
+                        @Override public void onPeerLost(String id) {}
+                        @Override public void onStatus(String status) {}
+                        @Override public void onError(String message, Throwable error) {
+                            recordUnexpectedError(message, error, failure);
+                        }
+                    });
+            try {
+                client.start();
+                java.net.DatagramPacket hello = new java.net.DatagramPacket(new byte[1400], 1400);
+                fakeHost.receive(hello);
+                byte[] reflected = LanPacket.voice("123456", "Echo", localID.toUpperCase(java.util.Locale.ROOT),
+                        "Self", 1, 1, 0.5f, new byte[] {1,2,3}).encode();
+                fakeHost.send(new java.net.DatagramPacket(reflected, reflected.length, hello.getSocketAddress()));
+                byte[] remote = LanPacket.hello("123456", "Echo",
+                        "11111111-1111-1111-1111-111111111111", "Remote").encode();
+                fakeHost.send(new java.net.DatagramPacket(remote, remote.length, hello.getSocketAddress()));
+                assertTrue("他端末の受信も停止しています", remoteReceived.await(3, TimeUnit.SECONDS));
+                assertEquals("自分の音声が再生側へ渡りました", 1, received.get());
+                assertNull(failure.get());
+            } finally { client.close(); }
+        }
     }
 
     @Test public void nativeOpusRoundTripKeepsTwentyMillisecondFrame() {

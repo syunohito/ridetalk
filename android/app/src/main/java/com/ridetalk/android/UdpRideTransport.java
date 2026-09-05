@@ -205,7 +205,7 @@ final class UdpRideTransport implements Closeable {
                         }
                         continue;
                     }
-                    if (localID.equals(packet.senderID)) continue;
+                    if (localID.equalsIgnoreCase(packet.senderID)) continue;
 
                     long now = SystemClock.elapsedRealtime();
                     SocketAddress source = datagram.getSocketAddress();

@@ -184,7 +184,7 @@ final class RideController implements Closeable {
     }
 
     private void handlePacket(LanPacket packet) {
-        if (localID.equals(packet.senderID)) return;
+        if (localID.equalsIgnoreCase(packet.senderID)) return;
         if ("leaving".equals(packet.kind)) {
             peers.remove(packet.senderID);
             RideAudioEngine activeAudio = audio;
@@ -235,6 +235,11 @@ final class RideController implements Closeable {
     void setMasterVolume(float volume) {
         RideAudioEngine active = audio;
         if (active != null) active.setMasterVolume(volume);
+    }
+
+    boolean selectAudioOutput(int deviceID) {
+        RideAudioEngine active = audio;
+        return active != null && active.selectOutput(deviceID);
     }
 
     void setPeerVolume(String peerID, float volume) {

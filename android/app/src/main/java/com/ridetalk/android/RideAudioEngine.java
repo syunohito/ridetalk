@@ -3,6 +3,10 @@ package com.ridetalk.android;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
+import android.media.AudioDeviceCallback;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.os.Handler;
+import android.os.Looper;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -32,6 +36,13 @@ final class RideAudioEngine implements Closeable {
     private AudioRecord recorder;
     private OpusCodec.Encoder encoder;
     private Thread captureThread;
+    private AcousticEchoCanceler echoCanceler;
+    private int selectedOutputID = -1;
+    private boolean routeCallbackRegistered;
+    private final AudioDeviceCallback routeCallback = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices) { refreshRoute(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) { refreshRoute(); }
+    };
 
     RideAudioEngine(Context context) {
         this.context = context.getApplicationContext();
@@ -65,6 +76,14 @@ final class RideAudioEngine implements Closeable {
             }
 
             encoder = new OpusCodec.Encoder();
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(recorder.getAudioSessionId());
+                    if (echoCanceler != null) echoCanceler.setEnabled(true);
+                }
+            } catch (RuntimeException error) {
+                android.util.Log.w("RideTalk", "Echo cancellation unavailable", error);
+            }
             audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
             selectCommunicationDevice();
             recorder.startRecording();
@@ -72,6 +91,8 @@ final class RideAudioEngine implements Closeable {
                 throw new IllegalStateException("マイク録音を開始できません");
             }
             running = true;
+            audioManager.registerAudioDeviceCallback(routeCallback, new Handler(Looper.getMainLooper()));
+            routeCallbackRegistered = true;
             captureThread = new Thread(() -> captureLoop(listener), "RideTalk-AudioCapture");
             captureThread.setPriority(Thread.MAX_PRIORITY);
             captureThread.start();
@@ -145,24 +166,57 @@ final class RideAudioEngine implements Closeable {
     private void selectCommunicationDevice() {
         if (Build.VERSION.SDK_INT < 31) return;
         try {
+            java.util.List<AudioDeviceInfo> devices = audioManager.getAvailableCommunicationDevices();
+            if (selectedOutputID != -1) {
+                for (AudioDeviceInfo device : devices) {
+                    if (device.getId() == selectedOutputID && audioManager.setCommunicationDevice(device)) return;
+                }
+                selectedOutputID = -1;
+            }
             AudioDeviceInfo fallback = null;
+            AudioDeviceInfo receiver = null;
             AudioDeviceInfo speaker = null;
-            for (AudioDeviceInfo device : audioManager.getAvailableCommunicationDevices()) {
+            for (AudioDeviceInfo device : devices) {
                 if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                         || device.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) {
-                    audioManager.setCommunicationDevice(device);
-                    return;
+                    if (audioManager.setCommunicationDevice(device)) return;
                 }
                 if (device.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                        || device.getType() == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                        || device.getType() == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || device.getType() == AudioDeviceInfo.TYPE_USB_HEADSET) {
                     fallback = device;
                 } else if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
                     speaker = device;
+                } else if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                    receiver = device;
                 }
             }
-            if (fallback != null) audioManager.setCommunicationDevice(fallback);
-            else if (speaker != null) audioManager.setCommunicationDevice(speaker);
+            if (fallback != null && audioManager.setCommunicationDevice(fallback)) return;
+            if (receiver != null && audioManager.setCommunicationDevice(receiver)) return;
+            if (speaker != null) audioManager.setCommunicationDevice(speaker);
         } catch (SecurityException ignored) {}
+    }
+
+    private synchronized void refreshRoute() {
+        if (running) selectCommunicationDevice();
+    }
+
+    synchronized boolean selectOutput(int deviceID) {
+        if (!running || Build.VERSION.SDK_INT < 31) return false;
+        if (deviceID == -1) {
+            selectedOutputID = -1;
+            selectCommunicationDevice();
+            return true;
+        }
+        try {
+            for (AudioDeviceInfo device : audioManager.getAvailableCommunicationDevices()) {
+                if (device.getId() == deviceID && audioManager.setCommunicationDevice(device)) {
+                    selectedOutputID = deviceID;
+                    return true;
+                }
+            }
+        } catch (SecurityException ignored) {}
+        return false;
     }
 
     @Override public synchronized void close() {
@@ -172,6 +226,8 @@ final class RideAudioEngine implements Closeable {
 
     private void releaseResources() {
         running = false;
+        if (routeCallbackRegistered) audioManager.unregisterAudioDeviceCallback(routeCallback);
+        routeCallbackRegistered = false;
         if (recorder != null) {
             try { recorder.stop(); } catch (Exception ignored) {}
         }
@@ -181,6 +237,8 @@ final class RideAudioEngine implements Closeable {
             }
         }
         captureThread = null;
+        if (echoCanceler != null) echoCanceler.release();
+        echoCanceler = null;
         if (recorder != null) recorder.release();
         recorder = null;
         if (encoder != null) encoder.close();

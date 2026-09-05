@@ -60,6 +60,8 @@ final class RideAudioEngine: @unchecked Sendable {
         try session.setActive(true)
 
         let input = engine.inputNode
+        // Cancel remote playback picked up by this microphone before transmitting it back.
+        try input.setVoiceProcessingEnabled(true)
         let inputFormat = input.inputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0,
               let targetFormat = AVAudioFormat(
