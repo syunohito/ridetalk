@@ -50,8 +50,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          xcodebuild -version
-          if ! xcodebuild -version | head -n 1 | grep -Eq '^Xcode 26([. ]|$)'; then
+          xcode_version="$(xcodebuild -version)"
+          echo "$xcode_version"
+          if ! grep -Eq '^Xcode 26([. ]|$)' <<< "$xcode_version"; then
             echo "RideTalk requires Xcode 26, but this runner selected:" >&2
             xcodebuild -version >&2
             exit 1
@@ -78,7 +79,8 @@ jobs:
 
           simulator_id="$(
             xcrun simctl list devices available |
-              sed -nE '/iPhone/{s/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p; q;}'
+              sed -nE '/iPhone/{s/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p;}' |
+              sed -n '1p'
           )"
           if [[ -z "$simulator_id" ]]; then
             echo "No available iPhone simulator was found" >&2
